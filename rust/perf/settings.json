@@ -1,0 +1,22 @@
+{
+  "importMode": "copy",
+  "libraryDir": "perf/../perf/Library",
+  "remotePathTemplate": "{authors}/{series}/{series_index} {title}",
+  "opdsEnabled": false,
+  "opdsPort": 8088,
+  "calibreEnabled": false,
+  "lastDeviceName": "",
+  "writeMetadataToFile": false,
+  "theme": "system",
+  "language": "fr",
+  "koreaderSyncDir": "",
+  "featureDiscover": true,
+  "featureSmartShelves": true,
+  "watchFolderEnabled": false,
+  "watchFolderDir": "",
+  "watchFolderDelaySeconds": 10,
+  "watchFolderDeleteSource": false,
+  "contentSearchEnabled": false,
+  "contentSearchContext": "minimal",
+  "readingStatsEnabled": false
+}
