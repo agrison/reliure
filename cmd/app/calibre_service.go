@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -276,6 +277,13 @@ func (s *CalibreService) SyncReadingFromDevice() (KoreaderSyncResult, error) {
 		return res, err
 	}
 
+	slog.Info("calibre: reading sync starting", "device", deviceName, "inventory", len(inv.Entries))
+	if len(inv.Entries) == 0 {
+		// Only books Reliure pushed over WiFi are in the inventory; anything
+		// side-loaded (USB, another tool) has no lpath to read a sidecar from.
+		slog.Warn("calibre: inventory empty, nothing to sync — only books sent from Reliure are tracked", "device", deviceName)
+	}
+
 	for _, e := range inv.Entries {
 		data, ok := s.fetchSidecar(sess, e)
 		if !ok {
@@ -285,17 +293,25 @@ func (s *CalibreService) SyncReadingFromDevice() (KoreaderSyncResult, error) {
 		res.Scanned++
 		sc, err := koreader.Parse(data)
 		if err != nil {
-			slog.Warn("calibre: parse sidecar failed", "book", e.BookID, "err", err)
+			slog.Warn("calibre: parse sidecar failed", "book", e.BookID, "title", e.Title, "err", err)
 			continue
 		}
+		slog.Info("calibre: sidecar read", "book", e.BookID, "title", e.Title,
+			"status", string(sc.Status), "percent", pct(sc.PercentFinished),
+			"pages", sc.TotalPages, "rating", sc.Rating, "modified", sc.ModifiedAt,
+			"annotations", len(sc.Annotations))
 		if err := s.applyDeviceReading(e.BookID, deviceName, sc, &res); err != nil {
 			return res, err
 		}
 	}
 	slog.Info("calibre: reading sync from device", "device", deviceName,
-		"read", res.Scanned, "annotations", res.Annotations, "unread", res.Unmatched)
+		"read", res.Scanned, "updated", res.Updated, "unchanged", res.Scanned-res.Updated,
+		"annotations", res.Annotations, "unread", res.Unmatched)
 	return res, nil
 }
+
+// pct renders a 0..1 progress as a readable percentage for logs.
+func pct(p float64) string { return strconv.FormatFloat(p*100, 'f', 1, 64) + "%" }
 
 // ReadingStatsProbe reports whether KOReader's statistics database could be
 // fetched over the Calibre connection, and from which relative path.
@@ -473,21 +489,27 @@ func looksLikeSQLite(data []byte) bool {
 // fetchSidecar tries the KOReader sidecar path(s) for a sent book and returns
 // the first that exists on the device.
 func (s *CalibreService) fetchSidecar(sess *calibre.Session, e device.Entry) ([]byte, bool) {
-	for _, lp := range sidecarLpaths(e.RemotePath, e.Format) {
+	lpaths := sidecarLpaths(e.RemotePath, e.Format)
+	for _, lp := range lpaths {
 		data, ok, err := sess.GetFile(lp)
 		if err != nil {
 			slog.Warn("calibre: get sidecar failed", "lpath", lp, "err", err)
 			continue
 		}
 		if ok {
+			slog.Debug("calibre: sidecar found", "book", e.BookID, "title", e.Title, "lpath", lp, "bytes", len(data))
 			return data, true
 		}
 	}
+	// No sidecar: the book was never opened on the device, or KOReader stores
+	// its sidecars elsewhere (Settings → "Sidecar file location").
+	slog.Info("calibre: no sidecar on device", "book", e.BookID, "title", e.Title,
+		"remotePath", e.RemotePath, "tried", strings.Join(lpaths, " | "))
 	return nil, false
 }
 
 func (s *CalibreService) applyDeviceReading(bookID int64, deviceName string, sc *koreader.Sidecar, res *KoreaderSyncResult) error {
-	if err := s.db.Reading.MergeDeviceState(core.ReadingState{
+	out, err := s.db.Reading.MergeDeviceState(core.ReadingState{
 		BookID:     bookID,
 		Percent:    sc.PercentFinished,
 		Pages:      sc.TotalPages,
@@ -495,8 +517,13 @@ func (s *CalibreService) applyDeviceReading(bookID int64, deviceName string, sc 
 		Device:     deviceName,
 		LastReadAt: sc.ModifiedAt,
 		Rating:     sc.Rating,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	logMerge(bookID, out)
+	if out.Changed {
+		res.Updated++
 	}
 	res.Matched++
 	if sc.PercentFinished > 0 || sc.Status != "" {

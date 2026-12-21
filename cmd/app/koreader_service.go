@@ -53,6 +53,7 @@ type KoreaderSyncResult struct {
 	Scanned      int    `json:"scanned"`
 	Matched      int    `json:"matched"`
 	Unmatched    int    `json:"unmatched"`
+	Updated      int    `json:"updated"` // books whose local state the sync actually changed
 	WithProgress int    `json:"withProgress"`
 	Annotations  int    `json:"annotations"`
 }
@@ -191,8 +192,14 @@ func (s *KOReaderService) sync(dir string) (KoreaderSyncResult, error) {
 		bookID, ok := idx.match(sc)
 		if !ok {
 			res.Unmatched++
+			slog.Info("koreader: sidecar matches no library book", "title", sc.Title,
+				"authors", strings.Join(sc.Authors, ", "), "file", sc.DocBasename,
+				"status", string(sc.Status), "percent", pct(sc.PercentFinished))
 			continue
 		}
+		slog.Info("koreader: sidecar read", "book", bookID, "title", sc.Title,
+			"status", string(sc.Status), "percent", pct(sc.PercentFinished),
+			"rating", sc.Rating, "modified", sc.ModifiedAt, "annotations", len(sc.Annotations))
 		a := byBook[bookID]
 		if a == nil {
 			a = &agg{}
@@ -221,10 +228,15 @@ func (s *KOReaderService) sync(dir string) (KoreaderSyncResult, error) {
 	res.Matched = len(byBook)
 
 	for bookID, a := range byBook {
-		if err := s.db.Reading.MergeDeviceState(core.ReadingState{
+		out, err := s.db.Reading.MergeDeviceState(core.ReadingState{
 			BookID: bookID, Percent: a.percent, Pages: a.pages, Status: a.status, LastReadAt: a.modified, Rating: a.rating,
-		}); err != nil {
+		})
+		if err != nil {
 			return res, err
+		}
+		logMerge(bookID, out)
+		if out.Changed {
+			res.Updated++
 		}
 		if a.percent > 0 || a.status != "" {
 			res.WithProgress++
@@ -235,6 +247,7 @@ func (s *KOReaderService) sync(dir string) (KoreaderSyncResult, error) {
 		res.Annotations += len(a.anns)
 	}
 	slog.Info("koreader sync", "dir", dir, "scanned", res.Scanned, "matched", res.Matched,
+		"updated", res.Updated, "unchanged", res.Matched-res.Updated,
 		"unmatched", res.Unmatched, "annotations", res.Annotations)
 	return res, nil
 }
@@ -315,25 +328,45 @@ func normalizeMatch(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
 
-// bestStatus keeps the most advanced of two reading statuses.
-func bestStatus(a, b string) string {
-	if statusRank(b) > statusRank(a) {
-		return b
+// bestStatus keeps the most advanced of two reading statuses (the ranking lives
+// in core, next to the merge policy that relies on it).
+func bestStatus(a, b string) string { return core.BestStatus(a, b) }
+
+// logMerge traces what a device sync did to one book's local state — whether the
+// database was written, and when it wasn't, why. Shared by the folder sync and
+// the WiFi (Calibre) sync.
+func logMerge(bookID int64, out core.MergeOutcome) {
+	switch {
+	case out.Created:
+		slog.Info("koreader: reading state created", "book", bookID,
+			"status", out.After.Status, "percent", pct(out.After.Percent), "rating", out.After.Rating)
+	case out.Changed:
+		slog.Info("koreader: reading state updated", "book", bookID,
+			"status", out.Before.Status+"→"+out.After.Status,
+			"percent", pct(out.Before.Percent)+"→"+pct(out.After.Percent),
+			"rating", out.Before.Rating, "→", out.After.Rating,
+			"changed", changedFields(out))
+	default:
+		slog.Info("koreader: reading state unchanged", "book", bookID, "reason", out.Reason,
+			"local", out.Before.Status+" "+pct(out.Before.Percent),
+			"device", out.Incoming.Status+" "+pct(out.Incoming.Percent))
 	}
-	return a
 }
 
-func statusRank(s string) int {
-	switch s {
-	case "complete":
-		return 4
-	case "abandoned":
-		return 3
-	case "reading":
-		return 2
-	case "new":
-		return 1
-	default:
-		return 0
+// changedFields names the fields a merge actually touched, for the log line.
+func changedFields(out core.MergeOutcome) string {
+	var f []string
+	if out.Progress {
+		f = append(f, "progress")
 	}
+	if out.Status {
+		f = append(f, "status")
+	}
+	if out.Rating {
+		f = append(f, "rating")
+	}
+	if out.Pages {
+		f = append(f, "pages")
+	}
+	return strings.Join(f, "+")
 }

@@ -71,7 +71,7 @@ func TestRatingMergePolicy(t *testing.T) {
 	id := readingTestBook(t, db)
 
 	// No manual rating → the device rating is mirrored in.
-	if err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.2, Rating: 4}); err != nil {
+	if _, err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.2, Rating: 4}); err != nil {
 		t.Fatal(err)
 	}
 	st, _, _ := db.Reading.State(id)
@@ -89,7 +89,7 @@ func TestRatingMergePolicy(t *testing.T) {
 
 	// A later device sync must NOT overwrite the manual rating (even a lower one),
 	// while progress still advances.
-	if err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.6, Rating: 2}); err != nil {
+	if _, err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.6, Rating: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if st, _, _ = db.Reading.State(id); st.Rating != 5 {
@@ -106,7 +106,7 @@ func TestRatingMergePolicy(t *testing.T) {
 	if st, _, _ = db.Reading.State(id); st.Rating != 0 || st.RatingManual {
 		t.Fatalf("after clear: rating=%d manual=%v, want 0/false", st.Rating, st.RatingManual)
 	}
-	_ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.6, Rating: 3})
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Status: "reading", Percent: 0.6, Rating: 3})
 	if st, _, _ = db.Reading.State(id); st.Rating != 3 {
 		t.Errorf("after re-enabling device rating: rating=%d, want 3", st.Rating)
 	}
@@ -117,7 +117,7 @@ func TestMergeDeviceStateOneDirectional(t *testing.T) {
 	id := readingTestBook(t, db)
 
 	// Empty → device state is taken.
-	if err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.3, Pages: 300, Status: "reading"}); err != nil {
+	if _, err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.3, Pages: 300, Status: "reading"}); err != nil {
 		t.Fatal(err)
 	}
 	st, _, _ := db.Reading.State(id)
@@ -126,20 +126,20 @@ func TestMergeDeviceStateOneDirectional(t *testing.T) {
 	}
 
 	// A more advanced device state moves it forward.
-	_ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.7, Status: "reading"})
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.7, Status: "reading"})
 	if st, _, _ = db.Reading.State(id); st.Percent != 0.7 {
 		t.Errorf("percent = %v, want 0.7 (advanced)", st.Percent)
 	}
 
 	// A LOWER device state must NOT roll it back.
-	_ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.2, Status: "reading"})
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.2, Status: "reading"})
 	if st, _, _ = db.Reading.State(id); st.Percent != 0.7 {
 		t.Errorf("percent = %v, want 0.7 (no rollback)", st.Percent)
 	}
 
 	// A manual "complete" outranks any partial device percentage.
 	_ = db.Reading.UpsertState(ReadingState{BookID: id, Percent: 1, Status: "complete"})
-	_ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.9, Status: "reading"})
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 0.9, Status: "reading"})
 	if st, _, _ = db.Reading.State(id); st.Status != "complete" {
 		t.Errorf("status = %q, want complete (device 90%% must not downgrade)", st.Status)
 	}
@@ -147,9 +147,42 @@ func TestMergeDeviceStateOneDirectional(t *testing.T) {
 	// Even when not more advanced, the device teaches the page count if missing.
 	other := readingTestBook(t, db)
 	_ = db.Reading.UpsertState(ReadingState{BookID: other, Percent: 0.5, Status: "reading"}) // pages 0
-	_ = db.Reading.MergeDeviceState(ReadingState{BookID: other, Percent: 0.4, Pages: 250, Status: "reading"})
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: other, Percent: 0.4, Pages: 250, Status: "reading"})
 	if st, _, _ = db.Reading.State(other); st.Pages != 250 || st.Percent != 0.5 {
 		t.Errorf("state = %+v, want pages 250 kept percent 0.5", st)
+	}
+}
+
+// KOReader pins percent_finished at 1 as soon as the last page is reached, and
+// the status only becomes "complete" when the book is marked as read (by hand or
+// by the end-of-book dialog) — often on a later sync. The merge must therefore
+// upgrade the status even though the percentage did not move.
+func TestMergeDeviceStateUpgradesStatusAtEqualProgress(t *testing.T) {
+	db := newTestDB(t)
+	id := readingTestBook(t, db)
+
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 1, Status: "reading"})
+	out, err := db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 1, Status: "complete"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Changed || !out.Status {
+		t.Fatalf("outcome = %+v, want a status change", out)
+	}
+	if st, _, _ := db.Reading.State(id); st.Status != "complete" {
+		t.Errorf("status = %q, want complete", st.Status)
+	}
+
+	// Re-syncing the same state changes nothing, and says why.
+	out, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 1, Status: "complete"})
+	if out.Changed || out.Reason == "" {
+		t.Errorf("outcome = %+v, want unchanged with a reason", out)
+	}
+
+	// A device that fell back to "reading" must not downgrade a complete book.
+	_, _ = db.Reading.MergeDeviceState(ReadingState{BookID: id, Percent: 1, Status: "reading"})
+	if st, _, _ := db.Reading.State(id); st.Status != "complete" {
+		t.Errorf("status = %q, want complete (no downgrade)", st.Status)
 	}
 }
 

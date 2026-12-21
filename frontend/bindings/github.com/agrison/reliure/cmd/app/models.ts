@@ -382,6 +382,11 @@ export interface KoreaderSyncResult {
     "scanned": number;
     "matched": number;
     "unmatched": number;
+
+    /**
+     * books whose local state the sync actually changed
+     */
+    "updated": number;
     "withProgress": number;
     "annotations": number;
 }

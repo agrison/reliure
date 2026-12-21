@@ -55,38 +55,111 @@ func (r *ReadingRepo) UpsertState(s ReadingState) error {
 	return err
 }
 
+// MergeOutcome explains what MergeDeviceState did with a device state, so the
+// sync can log per book why the local database moved (or didn't).
+type MergeOutcome struct {
+	Created  bool         // no local state existed: the device state was taken as-is
+	Changed  bool         // the stored row actually changed
+	Progress bool         // the percentage advanced
+	Status   bool         // the reading status was upgraded (e.g. reading → complete)
+	Rating   bool         // the device rating was mirrored in
+	Pages    bool         // the page count was learned from the device
+	Reason   string       // why nothing changed, when Changed is false
+	Before   ReadingState // local state before the merge
+	After    ReadingState // local state after the merge
+	Incoming ReadingState // what the device reported
+}
+
 // MergeDeviceState applies a state read from a KOReader device. Device sync is
 // one-directional per field:
-//   - Progress/status: adopted only when the device is FURTHER ALONG (KOReader can
-//     advance Reliure, never roll back a status set by hand or a higher progress
-//     from another device).
+//   - Progress: adopted only when the device is FURTHER ALONG (KOReader can
+//     advance Reliure, never roll back a higher progress from another device).
+//   - Status: adopted when it is MORE ADVANCED than the local one (new < reading
+//     < abandoned < complete), independently of the percentage — KOReader keeps
+//     percent_finished at 1 once a book is finished, so "marked as read" would
+//     otherwise never reach Reliure.
 //   - Rating: a rating the user set inside Reliure is authoritative and never
 //     overwritten; otherwise the device rating is mirrored.
 //
 // Annotations are handled separately and always taken from the device.
-func (r *ReadingRepo) MergeDeviceState(s ReadingState) error {
+func (r *ReadingRepo) MergeDeviceState(s ReadingState) (MergeOutcome, error) {
 	existing, ok, err := r.State(s.BookID)
 	if err != nil {
-		return err
+		return MergeOutcome{}, err
 	}
 	if !ok {
 		s.RatingManual = false // came from the device, not set by hand
-		return r.UpsertState(s)
+		if err := r.UpsertState(s); err != nil {
+			return MergeOutcome{}, err
+		}
+		return MergeOutcome{Created: true, Changed: true, After: s, Incoming: s}, nil
 	}
+	out := MergeOutcome{Before: existing, Incoming: s}
 	merged := existing
 	if effectivePercent(s) > effectivePercent(existing) {
 		merged.Percent = s.Percent
+		merged.LastReadAt = s.LastReadAt
+		merged.Device = s.Device
+		out.Progress, out.Changed = true, true
+	}
+	if StatusRank(s.Status) > StatusRank(existing.Status) {
 		merged.Status = s.Status
 		merged.LastReadAt = s.LastReadAt
 		merged.Device = s.Device
+		out.Status, out.Changed = true, true
 	}
 	if merged.Pages == 0 && s.Pages > 0 {
 		merged.Pages = s.Pages // learn the page count when the device knows it
+		out.Pages, out.Changed = true, true
 	}
-	if !existing.RatingManual {
+	if !existing.RatingManual && s.Rating != existing.Rating {
 		merged.Rating = s.Rating // mirror the device rating unless set by hand
+		out.Rating, out.Changed = true, true
 	}
-	return r.UpsertState(merged)
+	out.After = merged
+	if !out.Changed {
+		out.Reason = mergeSkipReason(existing, s)
+		return out, nil
+	}
+	return out, r.UpsertState(merged)
+}
+
+// mergeSkipReason describes, in a log-friendly way, why a device state brought
+// nothing new.
+func mergeSkipReason(existing, device ReadingState) string {
+	switch {
+	case effectivePercent(device) < effectivePercent(existing):
+		return "local progress is further along"
+	case existing.RatingManual && device.Rating != existing.Rating:
+		return "identical progress/status; rating protected (set in Reliure)"
+	default:
+		return "device state identical to the local one"
+	}
+}
+
+// StatusRank orders reading statuses from least to most advanced, so a sync only
+// ever moves a book forward.
+func StatusRank(s string) int {
+	switch s {
+	case "complete":
+		return 4
+	case "abandoned":
+		return 3
+	case "reading":
+		return 2
+	case "new":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// BestStatus keeps the most advanced of two reading statuses.
+func BestStatus(a, b string) string {
+	if StatusRank(b) > StatusRank(a) {
+		return b
+	}
+	return a
 }
 
 // SetRating records a star rating (1..5; 0 clears it) chosen inside Reliure. A
