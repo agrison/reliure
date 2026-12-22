@@ -3,7 +3,7 @@
 
 use reliure_core::search::Scope;
 use reliure_core::settings::Settings;
-use reliure_core::snapshot::{Group, Library, SortBy};
+use reliure_core::snapshot::{Group, Library, SortBy, Sorting};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadingStatus {
@@ -82,6 +82,7 @@ impl GroupKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     All,
+    Book(i64),
     Author(i64),
     Series(i64),
     Tag(i64),
@@ -93,6 +94,7 @@ impl Filter {
     /// Full-text search stays inside the current author, series or tag.
     pub fn scope(self) -> Scope {
         match self {
+            Self::Book(id) => Scope::Book(id),
             Self::Author(id) => Scope::Author(id),
             Self::Series(id) => Scope::Series(id),
             Self::Tag(id) => Scope::Tag(id),
@@ -250,11 +252,10 @@ pub fn sidebar_rows(library: &Library, settings: &Settings, open: OpenGroups) ->
         ));
         for shelf in &library.shelves {
             let route = Route::Books(Filter::Shelf(shelf.id));
-            // The number of books of a shelf comes with their evaluation (fiche 16).
             rows.push(row(
                 RowKind::Shelf,
                 Label::Text(shelf.name.clone()),
-                None,
+                Some(library.by_shelf(shelf.id).len()),
                 Some(route),
             ));
         }
@@ -315,13 +316,36 @@ pub fn group_label(kind: GroupKind, group: &Group) -> Label {
     }
 }
 
+/// The sort keys offered for a filter, or none when the view keeps its own order.
+pub fn sort_keys(filter: Filter) -> &'static [SortBy] {
+    match filter {
+        Filter::All => &[SortBy::Title, SortBy::Author, SortBy::Series, SortBy::Added],
+        Filter::Status(_) => &[
+            SortBy::LastRead,
+            SortBy::Title,
+            SortBy::Author,
+            SortBy::Series,
+            SortBy::Added,
+        ],
+        _ => &[],
+    }
+}
+
+/// The sorting in effect: the one chosen, else the view's own (title; last read for a status).
+pub fn effective_sorting(filter: Filter, chosen: Option<Sorting>) -> Sorting {
+    chosen.unwrap_or_else(|| match filter {
+        Filter::Status(_) => Sorting::natural(SortBy::LastRead),
+        _ => Sorting::natural(SortBy::Title),
+    })
+}
+
 /// The ids of the books to list. A non-empty search comes in relevance order and replaces the
-/// filter (it was already restricted to it); otherwise `sort` only applies to "all books", the
-/// other views keep their own order (series index, last read…).
+/// filter (it was already restricted to it); otherwise `chosen` only applies to "all books" and to the reading
+/// statuses, the other views keep their own order (series index…).
 pub fn visible_books(
     library: &Library,
     filter: Filter,
-    sort: SortBy,
+    chosen: Option<Sorting>,
     search: Option<&[i64]>,
 ) -> Vec<i64> {
     if let Some(found) = search {
@@ -332,13 +356,19 @@ pub fn visible_books(
             .collect();
     }
     match filter {
-        Filter::All => library.all(sort),
+        Filter::All => library.all_by(effective_sorting(filter, chosen)),
+        Filter::Book(id) => library.book(id).map(|book| book.id).into_iter().collect(),
         Filter::Author(id) => library.by_author(id),
         Filter::Series(id) => library.by_series(id),
         Filter::Tag(id) => library.by_tag(id),
-        Filter::Status(status) => library.by_status(status.code()),
-        // Rules are evaluated from fiche 16; until then a shelf lists nothing.
-        Filter::Shelf(_) => Vec::new(),
+        Filter::Status(status) => {
+            let ids = library.by_status(status.code());
+            match chosen {
+                Some(sorting) => library.sorted_by(&ids, sorting),
+                None => ids,
+            }
+        }
+        Filter::Shelf(id) => library.by_shelf(id).to_vec(),
     }
 }
 
@@ -348,7 +378,11 @@ pub fn fallback(library: &Library, settings: &Settings, route: Route) -> Option<
     let empty = match route {
         // A module the user hid.
         Route::Discover => !settings.feature_discover,
-        Route::Shelves | Route::Books(Filter::Shelf(_)) => !settings.feature_smart_shelves,
+        Route::Shelves => !settings.feature_smart_shelves,
+        Route::Books(Filter::Shelf(id)) => {
+            !settings.feature_smart_shelves || !library.shelves.iter().any(|shelf| shelf.id == id)
+        }
+        Route::Books(Filter::Book(id)) => library.book(id).is_none(),
         Route::Books(Filter::Status(status)) => {
             library
                 .status_counts()
@@ -437,7 +471,9 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.read(Library::load).unwrap()
+        let mut library = db.read(Library::load).unwrap();
+        library.evaluate_shelves(None, jiff::Timestamp::now());
+        library
     }
 
     fn labels(rows: &[SidebarRow]) -> Vec<String> {
@@ -485,6 +521,7 @@ mod tests {
         );
         assert_eq!(count("nav.series"), Some(1));
         assert_eq!(count("nav.shelves"), Some(1));
+        assert_eq!(count("À lire"), Some(3));
     }
 
     #[test]
@@ -558,14 +595,14 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            title(visible_books(&library, Filter::All, SortBy::Title, None)),
+            title(visible_books(&library, Filter::All, None, None)),
             ["Dune", "Fondation", "Orphan"]
         );
         assert_eq!(
             title(visible_books(
                 &library,
                 Filter::Status(ReadingStatus::Reading),
-                SortBy::Added,
+                None,
                 None
             )),
             ["Dune"]
@@ -574,36 +611,29 @@ mod tests {
             visible_books(
                 &library,
                 Filter::Status(ReadingStatus::Complete),
-                SortBy::Title,
+                None,
                 None
             )
             .is_empty()
         );
-        assert!(visible_books(&library, Filter::Shelf(1), SortBy::Title, None).is_empty());
+        assert_eq!(
+            visible_books(&library, Filter::Shelf(1), None, None).len(),
+            3
+        );
 
         // The sort does not apply to a series; a search keeps its relevance order and ignores
         // ids that are gone.
         let series = library.series[0].id;
         assert_eq!(
-            title(visible_books(
-                &library,
-                Filter::Series(series),
-                SortBy::Added,
-                None
-            )),
+            title(visible_books(&library, Filter::Series(series), None, None)),
             ["Dune"]
         );
         let found = [library.books[2].id, 9999, library.books[0].id];
         assert_eq!(
-            title(visible_books(
-                &library,
-                Filter::All,
-                SortBy::Title,
-                Some(&found)
-            )),
+            title(visible_books(&library, Filter::All, None, Some(&found))),
             ["Orphan", "Dune"]
         );
-        assert!(visible_books(&library, Filter::All, SortBy::Title, Some(&[])).is_empty());
+        assert!(visible_books(&library, Filter::All, None, Some(&[])).is_empty());
     }
 
     #[test]

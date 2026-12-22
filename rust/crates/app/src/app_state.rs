@@ -22,6 +22,8 @@ pub enum AppEvent {
     /// Something failed in the background: show it.
     #[allow(dead_code)] // sent from fiche 11
     Error(String),
+    /// The watched folder: what it is doing now.
+    Watch(reliure_core::watch_folder::Status),
     /// One more file of the import is done.
     ImportProgress {
         done: usize,
@@ -34,6 +36,14 @@ pub enum AppEvent {
     IndexDone {
         summary: reliure_core::content::ReindexSummary,
         error: Option<String>,
+    },
+    ReaderConnection {
+        generation: u64,
+        event: reliure_core::calibre::DeviceEvent,
+    },
+    ReaderProgress {
+        job: u64,
+        progress: reliure_core::device_sync::SendProgress,
     },
     /// The import ended (or was cancelled). `first_error` is the message of the first failure.
     ImportDone {
@@ -82,7 +92,7 @@ pub fn init(db: Db, settings: Settings, cx: &mut App) -> Result<async_channel::R
     crate::indexing::init(cx);
     i18n::set_language(&settings.language);
     themes::apply(themes::ThemePreference::from_code(&settings.theme), cx);
-    let library = db.read(Library::load)?;
+    let library = load_library(&db, None)?;
     let (events, receiver) = async_channel::unbounded();
     cx.set_global(AppData {
         db: Arc::new(db),
@@ -93,6 +103,10 @@ pub fn init(db: Db, settings: Settings, cx: &mut App) -> Result<async_channel::R
         notices: Vec::new(),
         events,
     });
+    crate::opds::init(cx);
+    crate::koreader::init(cx);
+    crate::reader::init(cx);
+    crate::watch::init(cx);
     Ok(receiver)
 }
 
@@ -106,6 +120,13 @@ pub fn library(cx: &App) -> Arc<Library> {
 
 pub fn version(cx: &App) -> u64 {
     cx.global::<AppData>().version
+}
+
+fn load_library(db: &Db, states: Option<&reliure_core::device::BookStates>) -> Result<Library> {
+    let mut library = db.read(Library::load)?;
+    let device = states.and_then(|states| states.snapshot(&library));
+    library.evaluate_shelves(device.as_ref(), jiff::Timestamp::now());
+    Ok(library)
 }
 
 pub fn db(cx: &App) -> Arc<Db> {
@@ -153,12 +174,13 @@ pub fn update_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
 /// Reloads the library from the database in the background. If another reload starts before
 /// this one ends, only the last result is published.
 pub fn reload(cx: &mut App) {
+    let states = crate::reader::connected_states(cx);
     let data = cx.global_mut::<AppData>();
     data.reload_seq += 1;
     let (seq, db) = (data.reload_seq, data.db.clone());
     let loading = cx
         .background_executor()
-        .spawn(async move { db.read(Library::load) });
+        .spawn(async move { load_library(&db, states.as_deref()) });
     cx.spawn(async move |cx| {
         let loaded = loading.await;
         cx.update(|cx| {

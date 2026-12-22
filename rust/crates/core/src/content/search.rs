@@ -199,26 +199,18 @@ pub fn snippets(
     let match_query = fts_query(query);
     let mut hits = Vec::new();
     for book in book_rows(conn, query, scope, books_limit)? {
-        let fragments = fragments_of(conn, &match_query, book.id)?;
-        let total: usize = fragments
-            .iter()
-            .map(|(_, _, body)| positions(body, &terms).len())
-            .sum();
-        let mut shown = 0;
-        'fragments: for (page, ordinal, body) in &fragments {
-            for excerpt in excerpts(body, &terms, context) {
-                shown += 1;
-                hits.push(hit(
-                    &book,
-                    *page,
-                    *ordinal,
-                    excerpt,
-                    total.saturating_sub(shown),
-                ));
-                if shown >= per_book {
-                    break 'fragments;
-                }
+        let start = hits.len();
+        let mut total = 0;
+        for (page, ordinal, body) in fragments_of(conn, &match_query, book.id)? {
+            let found = positions(&body, &terms);
+            total += found.len();
+            let count = (per_book - (hits.len() - start)).min(found.len());
+            for excerpt in excerpts_of(&body, &found, 0..count, context) {
+                hits.push(hit(&book, page, ordinal, excerpt, 0));
             }
+        }
+        for (index, hit) in hits[start..].iter_mut().enumerate() {
+            hit.more = total - index - 1;
         }
     }
     Ok(hits)
@@ -362,11 +354,6 @@ fn fold_with_map(text: &str) -> (String, Vec<(usize, usize)>) {
 }
 
 // ----- Excerpts -----
-
-fn excerpts(text: &str, terms: &[String], context: Context) -> Vec<Excerpt> {
-    let found = positions(text, terms);
-    excerpts_of(text, &found, 0..found.len(), context)
-}
 
 /// An excerpt for each occurrence of `found[which]`, highlighting every occurrence it holds.
 fn excerpts_of(

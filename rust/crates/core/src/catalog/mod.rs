@@ -4,6 +4,7 @@
 
 mod edit;
 mod files;
+mod online;
 mod quick_edit;
 mod reading;
 mod trash;
@@ -21,6 +22,7 @@ pub use edit::{
     remove_book, set_author_sort, set_title_sort, update_book,
 };
 pub use files::is_managed;
+pub use online::{Applied, apply_online_metadata};
 pub use quick_edit::{
     QuickRow, QuickSaveResult, RowFailure, format_updated, rows as quick_rows, save as quick_save,
     split_list as split_quick_list,

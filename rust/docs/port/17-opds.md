@@ -5,15 +5,14 @@ Taille M · Dépend de 04, 14 · Go : `internal/opds/*`, `cmd/app/opds_service.g
 ## Organisation
 
 ```rust
-// opds/feed.rs : pur, testé sans réseau
-pub enum Reply { Xml { content_type: &'static str, body: String }, File { path: PathBuf, content_type: &'static str, name: Option<String> }, NotFound }
-pub fn handle(library: &Library, search: impl Fn(&str) -> Vec<i64>, base_url: &str, url: &str, covers: &Path) -> Reply;
+// opds/feed.rs : fabrique le document Atom ou OpenSearch sans dépendre de HTTP.
+pub struct Document { pub content_type: &'static str, pub body: Vec<u8> }
 // opds/server.rs : tiny_http
 pub struct OpdsServer { … }
 impl OpdsServer { pub fn start(db: Arc<Db>, covers: PathBuf, port: u16) -> Result<OpdsServer>; pub fn stop(self); }
 ```
 
-La `Library` est relue par requête de flux (quelques ms) : toujours à jour, aucun partage avec l'UI. Pas de relecture complète pour servir un fichier ou une couverture.
+`catalog.rs` relit la `Library` pour chaque flux de livres et libère SQLite avant d'écrire le XML. Les groupes, la racine, la description OpenSearch et les fichiers évitent de charger la bibliothèque entière.
 
 ## Routes et contenu
 
@@ -27,8 +26,8 @@ La `Library` est relue par requête de flux (quelques ms) : toujours à jour, au
 
 ## `tiny_http`
 
-- `Server::http(("0.0.0.0", port))`, 4 threads qui appellent `recv()` sur un `Arc<Server>`. Arrêt : `unblock()` une fois par thread, puis `join`.
-- **Le port n'est pas libre aussitôt après l'arrêt** (25 ms mesurés). Au redémarrage, réessayer l'ouverture pendant 2 s avant d'annoncer une erreur.
+- Écoute sur `0.0.0.0`, quatre threads qui appellent `recv_timeout()`. Arrêt : signaler les threads, fermer l'écouteur, puis attendre jusqu'à 2 s les requêtes déjà prises en charge. Un client lent peut garder son transfert après ce délai.
+- Le port peut rester occupé brièvement après l'arrêt. Au redémarrage, réessayer l'ouverture pendant 2 s avant d'annoncer une erreur.
 - `Range` est à écrire : `bytes=a-b`, `a-`, `-n` → 206 avec `Content-Range` ; plage impossible → 416. Répondre à `HEAD`.
 - Pas de délai de lecture d'en-tête réglable, contrairement au Go : à noter, acceptable sur un réseau local.
 - Une requête en erreur ne doit pas tuer son thread.
@@ -43,6 +42,6 @@ Porter `handler_test.go`. Ajouter : titre contenant `&`, `<`, `"` et accents ; p
 
 ## Checklist
 
-- [ ] `curl -i http://localhost:8088/` et `curl -r 0-99 …`.
+- [x] `curl -i http://localhost:8088/` et `curl -r 0-99 …`. Vérification de `HEAD` et du contenu exact des 100 premiers octets.
 - [ ] KOReader : ajouter le catalogue, parcourir, chercher, télécharger. *(par l'utilisateur)*
-- [ ] Comparer avec le Go : mêmes flux, aux dates près.
+- [x] Comparer avec le Go : huit flux identiques après retrait des dates et normalisation du XML.

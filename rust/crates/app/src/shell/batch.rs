@@ -37,7 +37,9 @@ impl Shell {
         Some(
             h_flex()
                 .flex_none()
-                .h(px(44.))
+                .min_h(px(44.))
+                .py_1()
+                .flex_wrap()
                 .px_4()
                 .gap_2()
                 .items_center()
@@ -65,6 +67,7 @@ impl Shell {
                         .label(tr("view.assign"))
                         .on_click(cx.listener(|this, _, window, cx| this.apply_batch(window, cx))),
                 )
+                .children(self.send_button(cx))
                 .child(
                     Button::new("batch-cancel")
                         .small()
@@ -80,7 +83,7 @@ impl Shell {
 
     /// The selected books in the order they are shown, not the order they were clicked: the
     /// series numbers follow it.
-    fn selected_in_order(&self) -> Vec<i64> {
+    pub(super) fn selected_in_order(&self) -> Vec<i64> {
         self.cards
             .iter()
             .map(|card| card.id)

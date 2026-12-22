@@ -9,7 +9,7 @@ use gpui_kit::{App, Global};
 use reliure_core::content::{self, ReindexSummary};
 
 use crate::app_state::{self, AppEvent};
-use crate::i18n::{plural, tr_args};
+use crate::i18n::{plural, tr, tr_args};
 
 /// Time between two progress reports.
 const REPORT_EVERY: Duration = Duration::from_millis(150);
@@ -21,8 +21,13 @@ pub struct IndexState {
     pub total: usize,
     /// Raised to stop after the books in progress.
     cancel: Arc<AtomicBool>,
-    /// Books were imported while indexing: look again when it ends.
-    again: bool,
+    pending: Option<Request>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    Missing,
+    All,
 }
 
 impl Global for IndexState {}
@@ -35,17 +40,24 @@ pub fn state(cx: &App) -> &IndexState {
     cx.global::<IndexState>()
 }
 
-/// Indexes `ids` (every book when `None`), unless a run is going on.
-pub fn start(cx: &mut App, ids: Option<Vec<i64>>) {
+pub fn start(cx: &mut App) {
+    run(cx, Request::All);
+}
+
+fn run(cx: &mut App, request: Request) {
+    if !app_state::settings(cx).content_search_enabled {
+        return;
+    }
     let index = cx.global_mut::<IndexState>();
     if index.running {
-        index.again = true;
+        if index.pending != Some(Request::All) {
+            index.pending = Some(request);
+        }
         return;
     }
     index.running = true;
     index.done = 0;
     index.total = 0;
-    index.again = false;
     index.cancel = Arc::new(AtomicBool::new(false));
     let (cancel, db, events) = (
         index.cancel.clone(),
@@ -54,12 +66,18 @@ pub fn start(cx: &mut App, ids: Option<Vec<i64>>) {
     );
     std::thread::spawn(move || {
         let mut last = Instant::now();
-        let outcome = content::reindex_all(&db, ids, &cancel, |done, total| {
-            if done == total || last.elapsed() >= REPORT_EVERY {
-                last = Instant::now();
-                let _ = events.send_blocking(AppEvent::IndexProgress { done, total });
-            }
-        });
+        let outcome = (|| {
+            let ids = match request {
+                Request::All => None,
+                Request::Missing => Some(content::unindexed_ids(&db)?),
+            };
+            content::reindex_all(&db, ids, &cancel, |done, total| {
+                if done == 1 || done == total || last.elapsed() >= REPORT_EVERY {
+                    last = Instant::now();
+                    let _ = events.send_blocking(AppEvent::IndexProgress { done, total });
+                }
+            })
+        })();
         let (summary, error) = match outcome {
             Ok(summary) => (summary, None),
             Err(error) => (ReindexSummary::default(), Some(format!("{error:#}"))),
@@ -68,16 +86,9 @@ pub fn start(cx: &mut App, ids: Option<Vec<i64>>) {
     });
 }
 
-/// Indexes the books that have no entry yet, if the setting is on. Called after an import.
+/// Indexes the books that have no entry yet, at startup and after an import.
 pub fn start_missing(cx: &mut App) {
-    if !app_state::settings(cx).content_search_enabled {
-        return;
-    }
-    match content::unindexed_ids(&app_state::db(cx)) {
-        Ok(ids) if !ids.is_empty() => start(cx, Some(ids)),
-        Ok(_) => {}
-        Err(error) => log::warn!("cannot list the books to index: {error:#}"),
-    }
+    run(cx, Request::Missing);
 }
 
 /// Stops the run in progress (the application is leaving, or the setting was turned off).
@@ -85,31 +96,15 @@ pub fn cancel(cx: &App) {
     state(cx).cancel.store(true, Ordering::Relaxed);
 }
 
-/// The setting was turned off: stop, and forget what was read.
-pub fn disable(cx: &mut App) {
-    cancel(cx);
-    let db = app_state::db(cx);
-    cx.background_executor()
-        .spawn(async move {
-            if let Err(error) = content::clear(&db) {
-                log::warn!("cannot clear the content index: {error:#}");
-            }
-        })
-        .detach();
-}
-
 /// Turns the setting on or off, with what follows.
 pub fn set_enabled(cx: &mut App, enabled: bool) {
     app_state::update_settings(cx, |settings| settings.content_search_enabled = enabled);
     if enabled {
-        app_state::notify(
-            cx,
-            crate::i18n::tr("toast.contentIndexStarted").to_string(),
-            false,
-        );
-        start(cx, None);
+        app_state::notify(cx, tr("toast.contentIndexStarted").to_string(), false);
+        start(cx);
     } else {
-        disable(cx);
+        cancel(cx);
+        cx.global_mut::<IndexState>().pending = None;
     }
 }
 
@@ -120,32 +115,41 @@ pub fn on_event(cx: &mut App, event: AppEvent) {
             (index.done, index.total) = (done, total);
         }
         AppEvent::IndexDone { summary, error } => {
-            let again = {
+            let pending = {
                 let index = cx.global_mut::<IndexState>();
                 index.running = false;
-                std::mem::take(&mut index.again)
+                index.pending.take()
             };
             if let Some(error) = error {
                 app_state::notify(cx, error, true);
-            } else if !summary.cancelled {
-                let count = summary.indexed.to_string();
-                let text = tr_args(
-                    "toast.contentIndexed",
-                    &[("count", &count), ("s", plural(summary.indexed))],
-                );
-                app_state::notify(cx, text.to_string(), false);
+            } else if !summary.cancelled
+                && summary.total > 0
+                && app_state::settings(cx).content_search_enabled
+            {
+                let mut text = index_count("toast.contentIndexed", summary.indexed);
+                for (key, count) in [
+                    ("toast.contentEmpty", summary.empty),
+                    ("toast.failures", summary.failed),
+                ] {
+                    if count > 0 {
+                        text.push_str(" · ");
+                        text.push_str(&index_count(key, count));
+                    }
+                }
+                app_state::notify(cx, text, false);
             }
-            // Books read after the setting was turned off must not stay in the index.
-            if !app_state::settings(cx).content_search_enabled {
-                disable(cx);
+            if summary.total > 0 {
+                // Refresh searches that ran before indexing completed.
+                app_state::reload(cx);
             }
-            // The books come and go in the meantime: nothing to reload, but the search results
-            // may have changed.
-            app_state::reload(cx);
-            if again {
-                start_missing(cx);
+            if let Some(request) = pending {
+                run(cx, request);
             }
         }
         _ => {}
     }
+}
+
+fn index_count(key: &str, count: usize) -> String {
+    tr_args(key, &[("count", &count.to_string()), ("s", plural(count))]).to_string()
 }

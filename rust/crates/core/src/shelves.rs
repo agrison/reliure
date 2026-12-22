@@ -1,5 +1,8 @@
-//! Smart shelves: saved rule sets. Rules are strings so that the vocabulary can grow without
-//! migrations; evaluating them is `docs/port/16-smart-shelves.md`.
+//! Smart shelves: saved rule sets evaluated against a library snapshot.
+
+mod matching;
+
+pub use matching::{DevicePresence, books_of, count, matches};
 
 use anyhow::{Result, bail};
 use jiff::Timestamp;
@@ -9,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::parse_timestamp;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Rule {
     pub field: String,
     pub operator: String,
@@ -70,7 +74,23 @@ pub fn save(conn: &Connection, shelf: &SmartShelf) -> Result<SmartShelf> {
         bail!("empty shelf name");
     }
     let matching = if shelf.match_all { "all" } else { "any" };
-    let rules = serde_json::to_string(&shelf.rules)?;
+    let rules = shelf
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| {
+            let field = rule.field.trim();
+            if field.is_empty() {
+                bail!("rule {} has no field", index + 1);
+            }
+            Ok(Rule {
+                field: field.into(),
+                operator: rule.operator.trim().into(),
+                value: rule.value.trim().into(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let rules = serde_json::to_string(&rules)?;
     let now = Timestamp::now().to_string();
     let id = if shelf.id == 0 {
         let position = if shelf.position == 0 {

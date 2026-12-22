@@ -3,11 +3,13 @@
 //! computes anything while drawing.
 
 mod form;
+mod online;
 mod render;
 mod sections;
 mod view;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use anyhow::Result;
 use gpui_kit::component::WindowExt as _;
@@ -17,10 +19,12 @@ use reliure_core::catalog::{self, Catalog, ReadingInput};
 
 use crate::app_state;
 use crate::cover_cache::CoverCache;
+use crate::i18n::tr;
 use form::EditForm;
 use view::{DetailView, detail_view, parse_number, parse_percent, progress_texts};
 
 const PANEL_WIDTH: f32 = 420.;
+type SearchBook = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Opens the panel of a book.
 pub fn open(
@@ -29,8 +33,11 @@ pub fn open(
     config_dir: PathBuf,
     window: &mut Window,
     cx: &mut App,
+    search_book: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    let page = cx.new(|cx| BookDetailPage::new(book_id, covers, config_dir, window, cx));
+    let search_book = Rc::new(search_book);
+    let page =
+        cx.new(|cx| BookDetailPage::new(book_id, covers, config_dir, search_book, window, cx));
     window.open_sheet(cx, move |sheet, _, _| {
         sheet
             .size(px(PANEL_WIDTH))
@@ -41,12 +48,15 @@ pub fn open(
 
 pub struct BookDetailPage {
     book_id: i64,
+    search_book: SearchBook,
     covers: Entity<CoverCache>,
     config_dir: PathBuf,
     /// The library version `view` comes from.
     version: u64,
     /// `None` once the book is gone.
     view: Option<DetailView>,
+    /// The highlights and notes, read in the background when their number changes.
+    notes: Vec<reliure_core::reading::Annotation>,
     focus: FocusHandle,
     form: Option<EditForm>,
     saving: bool,
@@ -68,6 +78,7 @@ impl BookDetailPage {
         book_id: i64,
         covers: Entity<CoverCache>,
         config_dir: PathBuf,
+        search_book: SearchBook,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -106,10 +117,12 @@ impl BookDetailPage {
         ];
         let mut page = BookDetailPage {
             book_id,
+            search_book,
             covers,
             config_dir,
             version: 0,
             view: None,
+            notes: Vec::new(),
             focus: cx.focus_handle(),
             form: None,
             saving: false,
@@ -126,6 +139,22 @@ impl BookDetailPage {
         };
         page.refresh(window, cx);
         page
+    }
+
+    fn load_notes(&mut self, cx: &mut Context<Self>) {
+        let (db, id) = (app_state::db(cx), self.book_id);
+        let task = cx
+            .background_executor()
+            .spawn(async move { db.read(|conn| reliure_core::reading::annotations(conn, id)) });
+        cx.spawn(async move |this, cx| {
+            let notes = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.notes = notes;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// An input that saves when it is left or on Enter (Enter only leaves it).
@@ -162,6 +191,9 @@ impl BookDetailPage {
             window.close_sheet(cx);
             return;
         };
+        if view.annotations != self.notes.len() {
+            self.load_notes(cx);
+        }
         let (percent, page, total) = progress_texts(view.reading.as_ref());
         seed(&self.title_sort, &view.title_sort, window, cx);
         seed(&self.percent, &percent, window, cx);
@@ -388,6 +420,14 @@ impl BookDetailPage {
         );
     }
 
+    // ----- Online metadata -----
+
+    fn open_online(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.view {
+            online::open(view, self.covers.clone(), window, cx);
+        }
+    }
+
     // ----- Editing -----
 
     /// Enters edit mode, or leaves it: asking first when the form holds changes.
@@ -423,6 +463,7 @@ impl BookDetailPage {
                 this.saving = false;
                 if saved.is_some() {
                     this.form = None;
+                    app_state::notify(cx, tr("toast.metadataSaved").to_string(), false);
                 }
                 cx.notify();
             },

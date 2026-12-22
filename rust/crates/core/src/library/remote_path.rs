@@ -4,6 +4,29 @@ use crate::models::Book;
 
 const DEFAULT_TEMPLATE: &str = "{authors}/{series}/{series_index} {title}";
 
+pub fn for_book(template: &str, book: &Book) -> String {
+    if book.remote_path_override_enabled {
+        return book.remote_path_override.trim().to_owned();
+    }
+    render(template, book)
+}
+
+pub(crate) fn is_inbox_path(path: &str) -> bool {
+    !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|segment| !matches!(segment, "" | "." | ".."))
+}
+
+/// Like `is_inbox_path`, but `..` segments are allowed (read-only access to the reader's
+/// statistics, which sit beside or above the inbox).
+pub(crate) fn is_relative_path(path: &str) -> bool {
+    !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|segment| !matches!(segment, "" | "."))
+}
+
 /// Expands `{title} {authors} {author} {series} {series_index} {tags} {language}`. Segments
 /// that end up empty are dropped; if nothing is left, the title is the path.
 pub fn render(template: &str, book: &Book) -> String {
@@ -78,5 +101,21 @@ fn format_series_index(index: Option<f64>) -> String {
             .trim_end_matches('0')
             .trim_end_matches('.')
             .to_string(),
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::{is_inbox_path, is_relative_path};
+
+    #[test]
+    fn statistics_paths_may_climb_out_of_the_inbox_but_nothing_else_is_relaxed() {
+        assert!(is_relative_path(
+            "../../koreader/settings/statistics.sqlite3"
+        ));
+        assert!(!is_inbox_path("../settings/statistics.sqlite3"));
+        for bad in ["", "/abs", "a//b", "./a", "C:\\x", "a\\b", "a\nb"] {
+            assert!(!is_relative_path(bad), "{bad:?}");
+        }
     }
 }

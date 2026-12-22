@@ -245,17 +245,61 @@ impl BookDetailPage {
                         |row, state| {
                             row.child(tr_args("detail.lastRead", &[("date", &state.last_read_at)]))
                         },
-                    )
-                    .when(view.annotations > 0, |row| {
-                        row.child(tr_args(
-                            "annotations.count",
-                            &[
-                                ("count", &view.annotations.to_string()),
-                                ("s", plural(view.annotations)),
-                            ],
-                        ))
-                    }),
+                    ),
             )
+    }
+
+    /// The highlights and notes of the book, most recent first.
+    pub(super) fn notes_section(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        v_flex()
+            .gap_2()
+            .children((!self.notes.is_empty()).then(|| {
+                section_title(
+                    tr_args(
+                        "annotations.count",
+                        &[
+                            ("count", &self.notes.len().to_string()),
+                            ("s", plural(self.notes.len())),
+                        ],
+                    ),
+                    cx,
+                )
+            }))
+            .children(self.notes.iter().map(|note| {
+                v_flex()
+                    .gap_1()
+                    .pl_3()
+                    .border_l_2()
+                    .border_color(theme.border)
+                    .when(!note.chapter.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(note.chapter.clone()),
+                        )
+                    })
+                    .when(!note.text.is_empty(), |card| {
+                        card.child(div().text_sm().italic().child(note.text.clone()))
+                    })
+                    .when(!note.note.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.primary)
+                                .child(format!("✎ {}", note.note)),
+                        )
+                    })
+                    .when(!note.created_at.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(note.created_at.clone()),
+                        )
+                    })
+            }))
     }
 
     pub(super) fn koreader_section(&self, view: &DetailView, cx: &mut Context<Self>) -> Div {

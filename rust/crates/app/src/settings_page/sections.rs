@@ -3,6 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
 };
@@ -12,7 +13,7 @@ use reliure_core::settings::{ImportMode, Settings};
 
 use super::{SettingsPage, Tab};
 use crate::app_state;
-use crate::i18n::{LANGUAGES, language_name, tr};
+use crate::i18n::{LANGUAGES, language_name, tr, tr_args};
 use crate::themes::ThemePreference;
 
 impl Render for SettingsPage {
@@ -20,6 +21,7 @@ impl Render for SettingsPage {
         let body = match self.tab {
             Tab::Network => self.network(cx),
             Tab::Library => self.library(cx),
+            Tab::Koreader => self.koreader(cx),
             Tab::Features => self.features(cx),
             Tab::Appearance => self.appearance(cx),
         };
@@ -28,7 +30,7 @@ impl Render for SettingsPage {
                 .id("settings-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .child(v_flex().p_6().gap_4().max_w(px(760.)).children(body)),
         )
     }
@@ -62,21 +64,13 @@ fn hint(cx: &App, text: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
-/// A control that a later fiche connects: drawn, disabled.
-fn later_checkbox(id: &'static str, label: &str, checked: bool) -> AnyElement {
-    Checkbox::new(id)
-        .label(tr(label))
-        .checked(checked)
-        .disabled(true)
-        .into_any_element()
-}
-
 impl SettingsPage {
     fn tabs(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let tabs = [
             (Tab::Network, "settings.network.title"),
             (Tab::Library, "settings.library.title"),
+            (Tab::Koreader, "settings.koreader.tab"),
             (Tab::Features, "settings.features.title"),
             (Tab::Appearance, "settings.appearance.title"),
         ];
@@ -105,35 +99,339 @@ impl SettingsPage {
 
     fn network(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let settings = app_state::settings(cx).clone();
+        let opds = crate::opds::state(cx);
+        let busy = opds.busy;
+        let mut controls = vec![
+            Checkbox::new("opds")
+                .label(tr("settings.opds.enable"))
+                .checked(settings.opds_enabled)
+                .disabled(busy || self.invalid_opds_port)
+                .on_click(
+                    cx.listener(|_, checked: &bool, _, cx| crate::opds::set_enabled(cx, *checked)),
+                )
+                .into_any_element(),
+            h_flex()
+                .gap_3()
+                .child(div().text_sm().child(tr("settings.port")))
+                .child(
+                    div()
+                        .w(px(90.))
+                        .child(Input::new(&self.opds_port).small().disabled(busy)),
+                )
+                .into_any_element(),
+        ];
+        if self.invalid_opds_port {
+            controls.push(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(tr("settings.opds.invalidPort"))
+                    .into_any_element(),
+            );
+        } else if let Some(error) = &opds.error {
+            controls.push(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        } else if let Some(url) = opds.url.clone() {
+            controls.push(
+                h_flex()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().text_sm().child(url.clone()))
+                    .child(
+                        Button::new("copy-opds")
+                            .small()
+                            .label(tr("settings.opds.copy"))
+                            .on_click(move |_, _, cx| crate::opds::copy(&url, cx)),
+                    )
+                    .into_any_element(),
+            );
+        } else if busy {
+            controls.push(hint(cx, tr("settings.opds.updating")));
+        }
+        let reader = self.reader_controls(&settings, cx);
         vec![
             card(
                 cx,
-                "settings.opds.enable",
+                "settings.opds.title",
                 "settings.opds.description",
-                vec![
-                    // port: fiche 17
-                    later_checkbox("opds", "settings.opds.enable", settings.opds_enabled),
-                    hint(
-                        cx,
-                        format!("{} {}", tr("settings.port"), settings.opds_port),
-                    ),
-                ],
+                controls,
             ),
             card(
                 cx,
                 "settings.reader.title",
                 "settings.reader.description",
-                vec![
-                    // port: fiche 19
-                    later_checkbox(
-                        "calibre",
-                        "settings.reader.enable",
-                        settings.calibre_enabled,
-                    ),
-                    hint(cx, tr("settings.reader.koreaderHint")),
-                ],
+                reader,
             ),
         ]
+    }
+
+    fn reader_controls(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let reader = crate::reader::state(cx);
+        let mut controls =
+            vec![
+                Checkbox::new("calibre")
+                    .label(tr("settings.reader.enable"))
+                    .checked(settings.calibre_enabled)
+                    .disabled(reader.busy)
+                    .on_click(cx.listener(|_, enabled: &bool, _, cx| {
+                        crate::reader::set_enabled(cx, *enabled)
+                    }))
+                    .into_any_element(),
+            ];
+        if let Some(error) = &reader.error {
+            controls.push(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        } else if let Some(address) = reader.address.clone() {
+            controls.push(
+                h_flex()
+                    .gap_2()
+                    .child(div().text_sm().child(address.clone()))
+                    .child(
+                        Button::new("copy-calibre")
+                            .small()
+                            .label(tr("settings.opds.copy"))
+                            .on_click(move |_, _, cx| crate::opds::copy(&address, cx)),
+                    )
+                    .into_any_element(),
+            );
+            controls.push(hint(cx, tr("settings.reader.koreaderHint")));
+        }
+        if let Some(device) = &reader.device {
+            controls.push(hint(
+                cx,
+                tr_args("settings.reader.connectedDevice", &[("device", device)]),
+            ));
+        } else if !settings.last_device_name.is_empty() {
+            controls.push(hint(
+                cx,
+                tr_args(
+                    "settings.reader.lastDevice",
+                    &[("device", &settings.last_device_name)],
+                ),
+            ));
+        }
+        controls
+    }
+
+    /// Everything KOReader gives back, in one place: what is read when the reader connects, the
+    /// same on demand, and a folder of sidecars for a reader that is not connected.
+    fn koreader_controls(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let koreader = crate::koreader::state(cx);
+        let (running, fetching) = (koreader.running, koreader.fetching);
+        let stats_line = koreader.stats_line.clone();
+        let mut controls = vec![
+            Checkbox::new("sync-on-connect")
+                .label(tr("settings.koreader.syncOnConnect"))
+                .checked(settings.koreader_sync_on_connect)
+                .on_click(cx.listener(|_, enabled: &bool, _, cx| {
+                    let enabled = *enabled;
+                    app_state::update_settings(cx, |settings| {
+                        settings.koreader_sync_on_connect = enabled
+                    });
+                }))
+                .into_any_element(),
+            Checkbox::new("stats")
+                .label(tr("settings.stats.enable"))
+                .checked(settings.reading_stats_enabled)
+                .on_click(cx.listener(|_, enabled: &bool, _, cx| {
+                    let enabled = *enabled;
+                    app_state::update_settings(cx, |settings| {
+                        settings.reading_stats_enabled = enabled
+                    });
+                    if enabled {
+                        crate::koreader::fetch_stats(cx, true);
+                    }
+                }))
+                .into_any_element(),
+        ];
+        match crate::reader::state(cx).device.clone() {
+            Some(device) => controls.push(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("sync-reader")
+                            .small()
+                            .primary()
+                            .disabled(running || fetching)
+                            .label(if running {
+                                tr("settings.koreader.syncing")
+                            } else {
+                                tr_args("settings.koreader.syncFrom", &[("device", &device)])
+                            })
+                            .on_click(|_, _, cx| crate::koreader::sync_from_reader(cx)),
+                    )
+                    .child(
+                        Button::new("stats-fetch")
+                            .small()
+                            .disabled(running || fetching)
+                            .label(if fetching {
+                                tr("settings.stats.fetching")
+                            } else {
+                                tr("settings.stats.fetch")
+                            })
+                            .on_click(|_, _, cx| crate::koreader::fetch_stats(cx, true)),
+                    )
+                    .into_any_element(),
+            ),
+            None => {
+                controls.push(hint(cx, tr("settings.koreader.noReader")));
+                controls.push(hint(cx, tr("settings.koreader.noReaderHint")));
+            }
+        }
+        let dir = settings.koreader_sync_dir.clone();
+        let mut folder = h_flex().gap_2().child(
+            Button::new("sync-folder-choose")
+                .small()
+                .disabled(running)
+                .label(if dir.is_empty() {
+                    tr("settings.koreader.fromFolder")
+                } else {
+                    tr("settings.koreader.changeFolder")
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.choose_koreader_dir(cx))),
+        );
+        if !dir.is_empty() {
+            folder = folder.child(
+                Button::new("sync-folder-again")
+                    .small()
+                    .disabled(running)
+                    .label(tr("settings.koreader.resync"))
+                    .on_click({
+                        let dir = dir.clone();
+                        move |_, _, cx| crate::koreader::sync_folder(cx, dir.clone().into())
+                    }),
+            );
+        }
+        controls.push(folder.into_any_element());
+        if !dir.is_empty() {
+            controls.push(hint(
+                cx,
+                tr_args("settings.koreader.folder", &[("dir", &dir)]),
+            ));
+        }
+        if let Some(last) = &crate::koreader::state(cx).last {
+            let (matched, updated) = (last.matched.to_string(), last.updated.to_string());
+            let (annotations, unmatched) =
+                (last.annotations.to_string(), last.unmatched.to_string());
+            controls.push(hint(
+                cx,
+                tr_args(
+                    "settings.koreader.summary",
+                    &[
+                        ("matched", &matched),
+                        ("updated", &updated),
+                        ("annotations", &annotations),
+                        ("unmatched", &unmatched),
+                    ],
+                ),
+            ));
+        }
+        if let Some(line) = stats_line {
+            controls.push(hint(cx, line));
+        }
+        controls.push(hint(cx, tr("settings.stats.hint")));
+        controls
+    }
+
+    /// The watched folder: on or off, the folder, the delay, the deletion, and what it is doing.
+    fn watch_controls(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let copy = settings.import_mode == ImportMode::Copy;
+        let status = crate::watch::state(cx).status.clone();
+        let mut folder = h_flex().gap_2().items_center().child(
+            Button::new("watch-choose")
+                .small()
+                .label(tr("settings.watch.chooseFolder"))
+                .on_click(cx.listener(|this, _, _, cx| this.choose_watch_folder(cx))),
+        );
+        if !settings.watch_folder_dir.is_empty() {
+            folder = folder
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(settings.watch_folder_dir.clone()),
+                )
+                .child(
+                    Button::new("watch-clear")
+                        .small()
+                        .label(tr("settings.watch.clear"))
+                        .on_click(|_, _, cx| {
+                            app_state::update_settings(cx, |settings| {
+                                settings.watch_folder_dir.clear();
+                                settings.watch_folder_enabled = false;
+                            })
+                        }),
+                );
+        }
+        let mut controls = vec![
+            Checkbox::new("watch")
+                .label(tr("settings.watch.enable"))
+                .checked(settings.watch_folder_enabled)
+                .disabled(settings.watch_folder_dir.is_empty())
+                .on_click(|enabled: &bool, _, cx| {
+                    let enabled = *enabled;
+                    app_state::update_settings(cx, |settings| {
+                        settings.watch_folder_enabled = enabled
+                    })
+                })
+                .into_any_element(),
+            folder.into_any_element(),
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().text_sm().child(tr("settings.watch.delay")))
+                .child(div().w(px(80.)).child(Input::new(&self.watch_delay)))
+                .child(div().text_sm().child(tr("common.seconds")))
+                .into_any_element(),
+        ];
+        if self.invalid_watch_delay {
+            controls.push(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(tr("settings.watch.invalidDelay"))
+                    .into_any_element(),
+            );
+        }
+        controls.push(
+            Checkbox::new("watch-delete")
+                .label(tr("settings.watch.deleteSource"))
+                .checked(settings.watch_folder_delete_source && copy)
+                .disabled(!copy)
+                .on_click(|enabled: &bool, _, cx| {
+                    let enabled = *enabled;
+                    app_state::update_settings(cx, |settings| {
+                        settings.watch_folder_delete_source = enabled
+                    })
+                })
+                .into_any_element(),
+        );
+        if !copy {
+            controls.push(hint(cx, tr("settings.watch.deleteDisabled")));
+        }
+        if let Some(error) = &status.error {
+            controls.push(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            );
+        } else if status.running {
+            controls.push(hint(cx, tr("settings.watch.active")));
+        }
+        controls
     }
 
     // ----- Library -----
@@ -191,15 +489,6 @@ impl SettingsPage {
             import.push(hint(cx, tr("settings.import.referenceHint")));
         }
 
-        let remote = vec![
-            Input::new(&self.template).into_any_element(),
-            div()
-                .text_sm()
-                .child(format!("→ {}", self.preview))
-                .into_any_element(),
-            hint(cx, tr("settings.remotePath.variables")),
-        ];
-
         let mut metadata = vec![
             Checkbox::new("write-metadata")
                 .label(tr("settings.epubMetadata.write"))
@@ -235,6 +524,7 @@ impl SettingsPage {
         ];
 
         let content = self.content_controls(&settings, cx);
+        let watch = self.watch_controls(&settings, cx);
         vec![
             card(
                 cx,
@@ -246,25 +536,7 @@ impl SettingsPage {
                 cx,
                 "settings.watch.title",
                 "settings.watch.description",
-                vec![
-                    // port: fiche 24
-                    later_checkbox(
-                        "watch",
-                        "settings.watch.enable",
-                        settings.watch_folder_enabled,
-                    ),
-                    later_checkbox(
-                        "watch-delete",
-                        "settings.watch.deleteSource",
-                        settings.watch_folder_delete_source,
-                    ),
-                ],
-            ),
-            card(
-                cx,
-                "settings.remotePath.title",
-                "settings.remotePath.description",
-                remote,
+                watch,
             ),
             card(
                 cx,
@@ -284,27 +556,33 @@ impl SettingsPage {
                 "settings.content.description",
                 content,
             ),
+        ]
+    }
+
+    /// The KOReader tab: where the books go on the reader, and what comes back from it.
+    fn koreader(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let settings = app_state::settings(cx).clone();
+        let remote = vec![
+            Input::new(&self.template).into_any_element(),
+            div()
+                .text_sm()
+                .child(format!("→ {}", self.preview))
+                .into_any_element(),
+            hint(cx, tr("settings.remotePath.variables")),
+        ];
+        let reading = self.koreader_controls(&settings, cx);
+        vec![
+            card(
+                cx,
+                "settings.remotePath.title",
+                "settings.remotePath.description",
+                remote,
+            ),
             card(
                 cx,
                 "settings.koreader.title",
                 "settings.koreader.description",
-                vec![
-                    // port: fiche 20
-                    hint(cx, tr("settings.koreader.noReader")),
-                ],
-            ),
-            card(
-                cx,
-                "settings.stats.title",
-                "settings.stats.description",
-                vec![
-                    // port: fiche 21
-                    later_checkbox(
-                        "stats",
-                        "settings.stats.enable",
-                        settings.reading_stats_enabled,
-                    ),
-                ],
+                reading,
             ),
         ]
     }
@@ -368,7 +646,7 @@ impl SettingsPage {
                 .small()
                 .disabled(running || !settings.content_search_enabled)
                 .label(label)
-                .on_click(cx.listener(|_, _, _, cx| crate::indexing::start(cx, None)))
+                .on_click(cx.listener(|_, _, _, cx| crate::indexing::start(cx)))
                 .into_any_element(),
         );
         controls.push(hint(cx, tr("settings.content.hint")));
@@ -416,23 +694,7 @@ impl SettingsPage {
     fn appearance(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let settings = app_state::settings(cx).clone();
         let current = ThemePreference::from_code(&settings.theme);
-        let themes = [
-            (ThemePreference::System, "settings.theme.system"),
-            (ThemePreference::Light, "settings.theme.light"),
-            (ThemePreference::Dark, "settings.theme.dark"),
-        ];
-        let theme_row = h_flex()
-            .gap_2()
-            .children(themes.map(|(preference, key)| {
-                Button::new(("theme", preference as usize))
-                    .small()
-                    .label(tr(key))
-                    .selected(current == preference)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_theme(preference.code(), cx)),
-                    )
-            }))
-            .into_any_element();
+        let theme_row = self.theme_picker(current, cx).into_any_element();
         let language_row = h_flex()
             .gap_2()
             .children(LANGUAGES.iter().map(|&code| {

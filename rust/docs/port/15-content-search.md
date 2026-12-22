@@ -17,7 +17,7 @@ Indexer le texte des livres, puis afficher les passages trouvés sous la grille.
 - Un livre : meilleur fichier (EPUB, puis PDF), extraction **hors du verrou**, puis une transaction : effacer les fragments par `book_id`, insérer les nouveaux (4 000 caractères au plus), mettre à jour `content_index`.
 - Échec : `mark_failed`, message coupé à 500 octets **sur une frontière de caractère**.
 - `reindex_all` : en arrière-plan, extraction sur quelques threads (`available_parallelism` / 2), un seul écrivain, annulable, avec progression.
-- Déclencheurs : fin d'un import (nouveaux livres), activation du réglage, bouton « Réindexer ».
+- Déclencheurs : démarrage et fin d'un import (livres sans entrée dans l'index), activation du réglage et bouton « Réindexer » (tous les livres). Désactiver conserve l'index et arrête le travail en cours.
 
 ## Recherche (`content/search.rs`)
 
@@ -37,8 +37,9 @@ Pour trouver les termes sans casse ni accents tout en gardant les positions de l
 ## UI
 
 - Recherche activée : les livres trouvés par le contenu s'ajoutent après ceux trouvés par les métadonnées, sans doublon. Les extraits s'affichent sous la grille, groupés par livre, « p. 12 », termes surlignés (`StyledText` avec `HighlightStyle`).
-- « Voir tout » → page des occurrences : première, précédente, suivante, dernière.
-- Grille virtualisée et extraits partagent l'écran : une seule liste de lignes hétérogènes avec `list()` de GPUI, ou les extraits dans une zone redimensionnable sous la grille. Prendre la seconde si la première coûte en fluidité.
+- « Occurrences » ou « Voir … autres occurrences » ouvre la liste complète avec les boutons début, précédent, suivant et fin.
+- La grille virtualisée et les extraits partagent l'écran. Le séparateur verticalement déplaçable règle la hauteur des extraits.
+- Dans la fiche d'un livre, « Rechercher dans ce livre » ouvre la recherche et la limite à ce livre.
 - Fiche du livre et tableau de bord affichent l'état de l'index (fiche 21).
 
 ## Tests
@@ -47,6 +48,6 @@ Porter `extract_test.go`, `content_repo_test.go`. Ajouter : « élégance » tro
 
 ## Checklist
 
-- [ ] Réindexer 200 livres : l'UI reste fluide, la recherche fonctionne pendant ce temps.
-- [ ] Désactiver le réglage retire les extraits.
-- [ ] Recherche limitée à un auteur, à un livre.
+- [x] Réindexer 200 livres : navigation et recherche fonctionnent pendant l'indexation.
+- [x] Désactiver le réglage retire les extraits.
+- [x] Recherche limitée à un auteur, à un livre.

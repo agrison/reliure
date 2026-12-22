@@ -96,8 +96,7 @@ pub fn html_to_text(data: &[u8]) -> String {
                 }
             },
             _ => {
-                let end = html[at + 1..]
-                    .find(['<', '&'])
+                let end = memchr::memchr2(b'<', b'&', &bytes[at + 1..])
                     .map_or(html.len(), |p| at + 1 + p);
                 text.push_str(&html[at..end]);
                 at = end;
@@ -146,8 +145,8 @@ fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
 
 /// The character of the entity at the start of `text` (`&amp;`, `&#233;`, `&#xE9;`) and the
 /// bytes it takes.
-fn entity(text: &str) -> Option<(char, usize)> {
-    let end = text.get(..12.min(text.len()))?.find(';')?;
+pub(crate) fn entity(text: &str) -> Option<(char, usize)> {
+    let end = memchr::memchr(b';', &text.as_bytes()[..12.min(text.len())])?;
     let name = &text[1..end];
     let decoded = if let Some(number) = name.strip_prefix('#') {
         let code = match number.strip_prefix(['x', 'X']) {

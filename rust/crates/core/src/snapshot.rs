@@ -29,8 +29,35 @@ pub enum SortBy {
     #[default]
     Title,
     Author,
-    /// Most recently added first.
+    /// By series name, then index; the books without a series come last.
+    Series,
     Added,
+    /// When the book was last read, according to KOReader; never read counts as the oldest.
+    LastRead,
+}
+
+/// A key and a direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sorting {
+    pub by: SortBy,
+    pub descending: bool,
+}
+
+impl Sorting {
+    /// The usual direction of a key: names from A to Z, dates most recent first.
+    pub fn natural(by: SortBy) -> Sorting {
+        Sorting {
+            by,
+            descending: matches!(by, SortBy::Added | SortBy::LastRead),
+        }
+    }
+
+    pub fn reversed(self) -> Sorting {
+        Sorting {
+            descending: !self.descending,
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -44,9 +71,12 @@ pub struct Library {
     pub series: Vec<Group>,
     pub tags: Vec<Group>,
     pub shelves: Vec<SmartShelf>,
+    shelf_books: HashMap<i64, Vec<i64>>,
     by_id: HashMap<i64, usize>,
     /// Author sort key of each book, parallel to `books`.
     author_keys: Vec<String>,
+    /// Sort key of the series name of each book, parallel to `books`; empty without a series.
+    series_keys: Vec<String>,
 }
 
 impl Library {
@@ -67,6 +97,14 @@ impl Library {
             .map(|(index, book)| (book.id, index))
             .collect();
         let author_keys = books.iter().map(author_key).collect();
+        let series_keys = books
+            .iter()
+            .map(|b| {
+                b.series
+                    .as_ref()
+                    .map_or_else(String::new, |s| sort_key(&s.name))
+            })
+            .collect();
 
         let authors = groups(&books, |book| {
             book.authors
@@ -95,8 +133,10 @@ impl Library {
             series,
             tags,
             shelves: shelves::list(conn)?,
+            shelf_books: HashMap::new(),
             by_id,
             author_keys,
+            series_keys,
         })
     }
 
@@ -104,34 +144,90 @@ impl Library {
         self.by_id.get(&id).map(|&index| &self.books[index])
     }
 
-    /// Ids of every book in the given order.
-    pub fn all(&self, sort: SortBy) -> Vec<i64> {
-        let ids: Vec<i64> = self.books.iter().map(|b| b.id).collect();
-        self.sorted(&ids, sort)
+    /// Cache membership before publishing this snapshot. Device changes can refresh the
+    /// same cache once an inventory is available.
+    pub fn evaluate_shelves(
+        &mut self,
+        device: Option<&HashMap<i64, shelves::DevicePresence>>,
+        now: jiff::Timestamp,
+    ) {
+        self.shelf_books = self
+            .shelves
+            .iter()
+            .map(|shelf| (shelf.id, shelves::books_of(shelf, self, device, now)))
+            .collect();
     }
 
-    /// `ids` in the given order. Unknown ids go last.
+    pub fn by_shelf(&self, id: i64) -> &[i64] {
+        self.shelf_books.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Ids of every book, each key in its usual direction.
+    pub fn all(&self, sort: SortBy) -> Vec<i64> {
+        self.all_by(Sorting::natural(sort))
+    }
+
+    pub fn all_by(&self, sorting: Sorting) -> Vec<i64> {
+        let ids: Vec<i64> = self.books.iter().map(|b| b.id).collect();
+        self.sorted_by(&ids, sorting)
+    }
+
+    /// `ids` in the given order, each key in its usual direction. Unknown ids go last.
     pub fn sorted(&self, ids: &[i64], sort: SortBy) -> Vec<i64> {
-        let rank = |id: &i64| self.by_id.get(id).copied().unwrap_or(usize::MAX);
-        let mut ids = ids.to_vec();
-        match sort {
-            SortBy::Title => ids.sort_by_key(rank),
-            SortBy::Author => ids.sort_by(|a, b| {
+        self.sorted_by(ids, Sorting::natural(sort))
+    }
+
+    /// `ids` sorted. Equal keys keep the title order in both directions; unknown ids and, for
+    /// the series, books without one, go last whatever the direction.
+    pub fn sorted_by(&self, ids: &[i64], sorting: Sorting) -> Vec<i64> {
+        let (mut known, unknown): (Vec<i64>, Vec<i64>) = ids
+            .iter()
+            .copied()
+            .partition(|id| self.by_id.contains_key(id));
+        let rank = |id: &i64| self.by_id[id];
+        let direction = |order: Ordering| {
+            if sorting.descending {
+                order.reverse()
+            } else {
+                order
+            }
+        };
+        let mut without_series = Vec::new();
+        match sorting.by {
+            SortBy::Title => {
+                known.sort_by_key(rank);
+                if sorting.descending {
+                    known.reverse();
+                }
+            }
+            SortBy::Author => known.sort_by(|a, b| {
                 let (a, b) = (rank(a), rank(b));
-                match (self.author_keys.get(a), self.author_keys.get(b)) {
-                    (Some(ka), Some(kb)) => ka.cmp(kb).then(a.cmp(&b)),
-                    _ => a.cmp(&b),
-                }
+                direction(self.author_keys[a].cmp(&self.author_keys[b])).then(a.cmp(&b))
             }),
-            SortBy::Added => ids.sort_by(|a, b| {
-                let (book_a, book_b) = (self.book(*a), self.book(*b));
-                match (book_a, book_b) {
-                    (Some(x), Some(y)) => y.added_at.cmp(&x.added_at).then(y.id.cmp(&x.id)),
-                    _ => rank(a).cmp(&rank(b)),
-                }
+            SortBy::Series => {
+                (known, without_series) = known
+                    .into_iter()
+                    .partition(|id| !self.series_keys[rank(id)].is_empty());
+                known.sort_by(|a, b| {
+                    let (a, b) = (rank(a), rank(b));
+                    direction(self.series_keys[a].cmp(&self.series_keys[b]))
+                        .then_with(|| direction(index_order(&self.books[a], &self.books[b])))
+                        .then(a.cmp(&b))
+                });
+                without_series.sort_by_key(rank);
+            }
+            SortBy::Added => known.sort_by(|a, b| {
+                let (x, y) = (&self.books[rank(a)], &self.books[rank(b)]);
+                direction(x.added_at.cmp(&y.added_at)).then(direction(x.id.cmp(&y.id)))
+            }),
+            SortBy::LastRead => known.sort_by(|a, b| {
+                let read = |id: &i64| self.reading.get(id).map_or("", |s| s.last_read_at.as_str());
+                direction(read(a).cmp(read(b))).then(rank(a).cmp(&rank(b)))
             }),
         }
-        ids
+        known.extend(without_series);
+        known.extend(unknown);
+        known
     }
 
     /// Books of an author, those in a series first (by index), then the others, each by title.

@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use super::BookDetailPage;
 use super::view::{DetailView, FormTexts};
+use crate::i18n::tr;
 
 pub struct EditForm {
     pub title: Entity<InputState>,
@@ -45,6 +46,12 @@ impl EditForm {
         let published = input(&texts.published, window, cx);
         let isbn = input(&texts.isbn, window, cx);
         let override_path = input(&texts.override_path, window, cx);
+        for (state, key) in [
+            (&authors, "detail.authorsPlaceholder"),
+            (&tags, "detail.tagsPlaceholder"),
+        ] {
+            state.update(cx, |state, cx| state.set_placeholder(tr(key), window, cx));
+        }
         let description = cx.new(|cx| TextareaState::new(window, cx));
         description.update(cx, |state, cx| {
             state.set_value(texts.description.as_str(), window, cx)

@@ -70,7 +70,7 @@ Retour · titre · nombre · recherche · mode (livres, auteurs, séries, tags) 
 
 ## Autres
 
-- Notifications : `window.push_notification`, 4 s (7 s pour les erreurs).
+- Notifications : `window.push_notification`, délai standard de 5 s de GPUI Kit.
 - États vides (bibliothèque vide, recherche sans résultat) : textes existants dans `app.yml`.
 - Focus : le `Shell` garde un `focus_handle`, sinon les raccourcis sont ignorés. Échap ferme le panneau ouvert, puis vide la sélection.
 
@@ -80,8 +80,8 @@ Fonctions pures : `sidebar_rows(library, settings, open_groups)`, `visible_books
 
 ## Checklist
 
-- [ ] Chaque entrée donne le bon nombre ; un seul élément actif à la fois.
-- [ ] Barre fluide avec 2 000 auteurs.
-- [ ] Taper vite ne montre jamais un résultat périmé.
-- [ ] Cmd+F, Cmd+`,`, Cmd+`[`, Échap.
-- [ ] À la taille minimale, rien ne se chevauche.
+- [x] Compteurs des entrées vérifiés sur la base de test et dans les tests de navigation. Un seul élément actif à la fois.
+- [x] Défilement et sélection vérifiés avec 2 000 auteurs.
+- [x] Remplacer rapidement une requête affiche le résultat de la dernière saisie.
+- [x] Cmd+F, Cmd+`,`, Cmd+`[`, Échap.
+- [x] À la taille minimale, rien ne se chevauche en clair ou en sombre.

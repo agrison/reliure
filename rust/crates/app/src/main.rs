@@ -7,20 +7,28 @@
 // through gpui-kit, our only GPUI dependency.
 extern crate gpui_kit as gpui;
 
+mod annotations_page;
 mod app_state;
 mod assets;
 mod book_detail;
 mod cards;
 mod cover_cache;
+mod dashboard_page;
+mod discover_page;
 mod i18n;
 mod indexing;
+mod koreader;
 mod logging;
 mod nav;
+mod opds;
 mod quick_edit;
+mod reader;
 mod settings_page;
+mod shelf_page;
 mod shell;
 mod startup_error;
 mod themes;
+mod watch;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;

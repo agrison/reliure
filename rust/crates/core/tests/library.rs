@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use reliure_core::models::{Book, Contribution};
 use reliure_core::shelves::{self, Rule, SmartShelf};
-use reliure_core::snapshot::SortBy;
+use reliure_core::snapshot::{SortBy, Sorting};
 
 fn indexed(title: &str, series_name: &str, index: f64) -> Book {
     Book {
@@ -60,6 +60,24 @@ fn browse_by_added_puts_the_newest_first() {
         titles_of(&library, &library.all(SortBy::Added)),
         ["Third", "Second", "First"]
     );
+}
+
+#[test]
+fn every_key_can_be_reversed() {
+    let db = db();
+    add(&db, &indexed("B2", "Beta", 2.0));
+    add(&db, &indexed("B1", "Beta", 1.0));
+    add(&db, &indexed("A1", "Alpha", 1.0));
+    add(&db, &titled("Alone"));
+    let library = load_library(&db);
+    let order = |by, descending| titles_of(&library, &library.all_by(Sorting { by, descending }));
+    assert_eq!(order(SortBy::Title, false), ["A1", "Alone", "B1", "B2"]);
+    assert_eq!(order(SortBy::Title, true), ["B2", "B1", "Alone", "A1"]);
+    // Books without a series stay last in both directions.
+    assert_eq!(order(SortBy::Series, false), ["A1", "B1", "B2", "Alone"]);
+    assert_eq!(order(SortBy::Series, true), ["B2", "B1", "A1", "Alone"]);
+    assert_eq!(order(SortBy::Added, false), ["B2", "B1", "A1", "Alone"]);
+    assert_eq!(order(SortBy::Added, true), ["Alone", "A1", "B1", "B2"]);
 }
 
 #[test]

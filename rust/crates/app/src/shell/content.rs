@@ -21,6 +21,7 @@ pub struct ContentResults {
     pub excerpts: Rc<Vec<Hit>>,
     /// The page of the full list, when it is open.
     all: Option<AllHits>,
+    loading: Option<Task<()>>,
 }
 
 struct AllHits {
@@ -33,13 +34,24 @@ impl ContentResults {
     pub fn clear(&mut self) {
         *self = ContentResults::default();
     }
+
+    pub fn showing_occurrences(&self) -> bool {
+        self.all.is_some()
+    }
+}
+
+pub fn search_context(cx: &App) -> Option<ExcerptContext> {
+    let settings = app_state::settings(cx);
+    settings
+        .content_search_enabled
+        .then(|| ExcerptContext::from_code(&settings.content_search_context))
 }
 
 impl Shell {
     /// The panel under the grid, when the search found passages.
     pub(super) fn content_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        let (title, rows, height, footer) = if let Some(all) = &self.content.all {
+        let (title, rows, footer) = if let Some(all) = &self.content.all {
             let pages = all.total.div_ceil(PER_PAGE).max(1);
             (
                 tr_args(
@@ -47,33 +59,34 @@ impl Shell {
                     &[("count", &all.total.to_string()), ("s", plural(all.total))],
                 ),
                 all.hits.clone(),
-                380.,
                 Some((all.page, pages)),
             )
         } else if !self.content.excerpts.is_empty() {
             (
                 tr("content.results.title"),
                 self.content.excerpts.clone(),
-                240.,
                 None,
             )
         } else {
             return None;
         };
-        let list =
-            v_flex().children(rows.iter().enumerate().map(|(i, hit)| {
-                self.hit_row(hit, i > 0 && rows[i - 1].book_id == hit.book_id, cx)
-            }));
+        let list = v_flex().children(rows.iter().enumerate().map(|(i, hit)| {
+            let first = i == 0 || rows[i - 1].book_id != hit.book_id;
+            let last = rows
+                .get(i + 1)
+                .is_none_or(|next| next.book_id != hit.book_id);
+            self.hit_row(hit, first, last, i, cx)
+        }));
         Some(
             v_flex()
-                .flex_none()
-                .h(px(height))
+                .flex_1()
+                .min_h_0()
                 .border_t_1()
                 .border_color(theme.border)
                 .child(self.content_header(title, footer, cx))
                 .child(
                     div()
-                        .id("content-hits")
+                        .id(("content-hits", footer.map_or(0, |(page, _)| page)))
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -165,6 +178,7 @@ impl Shell {
                             .label(tr("common.close"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.content.all = None;
+                                this.content.loading = None;
                                 cx.notify();
                             })),
                     )
@@ -174,7 +188,14 @@ impl Shell {
 
     /// One passage: the book (when it starts a group), the page, and the text with the words
     /// found in bold.
-    fn hit_row(&self, hit: &Hit, same_book: bool, cx: &mut Context<Self>) -> Div {
+    fn hit_row(
+        &self,
+        hit: &Hit,
+        first: bool,
+        last: bool,
+        row_index: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = cx.theme().clone();
         let id = hit.book_id;
         let style = HighlightStyle {
@@ -202,14 +223,14 @@ impl Shell {
             .px_4()
             .py_1()
             .gap_1()
-            .when(!same_book, |row| {
+            .when(first, |row| {
                 row.pt_2().child(
                     h_flex()
                         .gap_2()
                         .items_baseline()
                         .child(
                             div()
-                                .id(("hit-book", hit.ordinal as usize * 100_000 + id as usize))
+                                .id(("hit-book", row_index))
                                 .cursor_pointer()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(hit.title.clone())
@@ -242,12 +263,17 @@ impl Shell {
                         StyledText::new(hit.excerpt.text.clone()).with_highlights(highlights),
                     )),
             )
-            .when(hit.more > 0, |row| {
+            .when(last && hit.more > 0, |row| {
                 row.child(
                     div()
+                        .id(("more-hits", row_index))
                         .pl(px(48.))
                         .text_xs()
-                        .text_color(theme.muted_foreground)
+                        .text_color(theme.primary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_occurrences(1, window, cx);
+                        }))
                         .child(tr_args(
                             "content.results.more",
                             &[("count", &hit.more.to_string()), ("s", plural(hit.more))],
@@ -262,9 +288,11 @@ impl Shell {
             return;
         };
         let (text, scope, db) = (self.query.clone(), filter.scope(), app_state::db(cx));
-        let context = ExcerptContext::from_code(&app_state::settings(cx).content_search_context);
+        let Some(context) = self.content_context else {
+            return;
+        };
         let seq = self.search_seq;
-        cx.spawn(async move |this, cx| {
+        self.content.loading = Some(cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
                 .spawn(async move {
@@ -290,8 +318,7 @@ impl Shell {
                 }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 }
 

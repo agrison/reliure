@@ -11,7 +11,7 @@ Taille M · Dépend de 25 · Modèle : `paraige-rs/{build.sh,release.sh,about.to
 - **Windows** : `x86_64-pc-windows-gnu`. Reprendre `vendor/gpui_renderer_d3d11` et son `[patch.crates-io]` ; lire `PARAIGE_PATCH.md` et vérifier que la version correspond au `Cargo.lock`. Icône et manifeste par `embed-resource`. Pas de console en release (`windows_subsystem = "windows"`).
 - **Licences** tierces : `cargo about`, comme Paraige.
 - `SHA256SUMS` à côté des paquets, dans `dist/` (ignoré par git).
-- **CI** : remplacer le workflow Wails par fmt, clippy, tests et build sur macOS ; Windows et Linux si le temps de build reste raisonnable.
+- **Pas de CI GitHub** (décision de l'utilisateur, 2026-12-22) : comme Paraige, `./build.sh` en local, puis `./release.sh` pour pousser la release. Le workflow Wails éventuel disparaît à la bascule (fiche 27).
 
 `libsqlite3-sys` et `mlua` (Luau, C++) compilent du code natif : c'est le premier point à vérifier en compilation croisée.
 
@@ -22,3 +22,7 @@ Taille M · Dépend de 25 · Modèle : `paraige-rs/{build.sh,release.sh,about.to
 - [ ] Taille des binaires notée ici, à comparer aux versions Go.
 
 Ne rien publier sans demande de l'utilisateur.
+
+## État (2026-12-22)
+
+Scripts écrits et essayés : voir le journal de `RUST.md`. `cd rust && ./build.sh` fait tout (`./build.sh linux windows`, `--skip-checks` possibles) ; prérequis : `brew install rustup zig mingw-w64`, `cargo install cargo-zigbuild cargo-packager cargo-about --locked`. `./release.sh --dry-run` montre ce qui serait publié.

@@ -24,12 +24,12 @@ Sur une copie : ouvrir avec Rust, modifier, rouvrir avec le Go, modifier, reveni
 
 | Mesure | Budget | Résultat | Machine, date |
 |---|---|---|---|
-| Lancement → grille | 500 ms | | |
-| `Library::load` | 50 ms | | |
-| Tri, filtre | 16 ms | | |
-| Recherche | 30 ms | | |
-| Mémoire | 300 Mo | | |
-| Import de 500 EPUB | ≤ version Go | | |
+| Lancement → grille | 500 ms | 135 à 147 ms | release, 10 000 livres, 2026-12-22 |
+| `Library::load` | 50 ms | 25 ms | idem |
+| Tri, filtre | 16 ms | 0,07 à 2,1 ms | idem |
+| Recherche | 30 ms | 0,8 à 1,6 ms | idem |
+| Mémoire | 300 Mo | 141 à 143 Mo (grille affichée) | idem |
+| Import de 500 EPUB | ≤ version Go | non mesuré | |
 
 Mesurer avant d'optimiser. Ordre des suspects : allocations dans `render`, décodage des couvertures, verrou de la base gardé trop longtemps, `Library` rechargée trop souvent.
 

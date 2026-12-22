@@ -57,6 +57,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0009_settings.sql",
         include_str!("../migrations/0009_settings.sql"),
     ),
+    (
+        10,
+        "0010_reading_stats.sql",
+        include_str!("../migrations/0010_reading_stats.sql"),
+    ),
 ];
 
 /// Same settings as the Go version: referential integrity, a patient writer, WAL.

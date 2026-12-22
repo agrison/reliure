@@ -22,6 +22,12 @@ regex = { workspace = true }
 memchr = { workspace = true }
 image = { workspace = true }
 unicode-normalization = { workspace = true }
+tiny_http = { workspace = true }
+if-addrs = { workspace = true }
+percent-encoding = { workspace = true }
+ureq = { workspace = true }
+csv = { workspace = true }
+mlua = { workspace = true }
 
 [dev-dependencies]
 base64 = "0.22"

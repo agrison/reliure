@@ -23,23 +23,23 @@ Reliure  ── SET_CALIBRE_DEVICE_INFO ─▶ ◀─ OK
 ## `protocol.rs`
 
 - Trame : longueur en ASCII, puis `[opcode, {…}]`. La longueur compte des **octets**. Codes : `protocol.go`.
-- `read_message(&mut BufReader<TcpStream>)` : longueur bornée comme en Go.
+- `read_message` garde les octets déjà lus dans le tampon pour la prochaine trame ou le contenu brut. Rust limite le préfixe à huit chiffres et la trame JSON à 16 Mio.
 - `serde_json::Value` pour les données : KOReader envoie des champs variables.
 - `serde_json` écrit l'UTF-8 tel quel, Go échappe `<`, `>` et `&` en `\u003c`… : les deux sont du JSON valide.
 
 ## `session.rs`
 
-`Session { inner: Mutex<Inner> }`, `Inner { writer: TcpStream, reader: BufReader<TcpStream>, can_send_ok: bool }`. Le verrou couvre **un échange complet** : jamais un NOOP au milieu d'un envoi de livre.
+La session tient un verrou pendant **un échange complet**, de la première trame au dernier octet. La capacité d'acquitter un envoi est fixée à la négociation.
 
 - `send_file(path, lpath, metadata, this_book, total) -> Result<String>` : si `can_send_ok`, attendre l'accord, qui peut **changer le chemin** ; puis les octets bruts, exactement `length`, par blocs de 64 Kio. Renvoie le chemin réel.
 - Si le fichier change de taille pendant l'envoi, le flux est désynchronisé : fermer la session.
-- `get_file(lpath) -> Result<Option<Vec<u8>>>` : `OK { fileLength }` puis octets bruts ; `NOOP` = absent ; au-delà de 16 Mio, vider le flux et renvoyer une erreur.
-- `close()` : NOOP `{ ejecting: true }`, puis fermeture.
+- `get_file(lpath) -> Result<Option<Vec<u8>>>` lit un chemin relatif dans la boîte de réception Calibre. `OK { fileLength }` précède les octets bruts, `NOOP` indique l'absence. Une réponse au-delà de 16 Mio est écartée. Si elle dépasse 64 Mio ou si la vidange ne se termine pas dans le délai d'E/S, la session est fermée.
+- `close()` envoie un NOOP `{ ejecting: true }` à une liseuse inactive. Quand un échange est déjà en cours, il ferme la connexion pour l'interrompre sans y insérer de trame.
 - Métadonnées envoyées : `metadata.go`. UUID : ISBN, sinon `reliure-<id>`.
 
 ## `server.rs`
 
-- Un thread par socket UDP, un pour `accept`, un pour le NOOP. Une seule liseuse à la fois : une seconde connexion est fermée aussitôt, la première reste.
+- Un thread par socket UDP, un pour `accept` et un pour la négociation et les NOOP. Une seconde connexion est fermée dès la négociation de la première.
 - Un port UDP déjà pris n'empêche pas les autres.
 - **Arrêt** : `accept` et `recv_from` bloquent. Drapeau `AtomicBool`, `set_read_timeout(500 ms)` sur l'UDP, `set_nonblocking` avec courte pause pour `accept`. Puis `join`.
 - **Délais, absents du Go** : 30 s en lecture et en écriture. Expiration = déconnexion propre, sauf pendant l'attente du NOOP où le verrou est libre. À confirmer avec une vraie liseuse : KOReader peut être lent à répondre après un gros fichier.
@@ -48,6 +48,11 @@ Reliure  ── SET_CALIBRE_DEVICE_INFO ─▶ ◀─ OK
 ## Tests
 
 Porter `protocol_test.go`, `session_test.go`, `server_test.go` : fausse liseuse avec `TcpListener` et un thread. Ajouter : titre accentué (longueur en octets) ; déconnexion au milieu d'un envoi ; liseuse muette → délai dépassé (délai réduit dans le test) ; NOOP concurrent d'un envoi ; démarrer et arrêter dix fois.
+
+## Checklist
+
+- [x] Tramage, découverte, négociation, transfert, coupure et redémarrage vérifiés sur TCP et UDP locaux.
+- [ ] Découverte et transfert sur une vraie liseuse KOReader, après le raccordement de la fiche 19.
 
 ## Pièges
 

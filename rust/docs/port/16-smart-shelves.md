@@ -21,6 +21,7 @@ Opérateurs : `is`, `is_not`, `contains`, `not_contains`, `exists`, `not_exists`
 Pour un champ à plusieurs valeurs (auteurs, tags), `is_not` et `not_contains` exigent qu'**aucune** valeur ne corresponde ; `is` et `contains`, qu'**une** corresponde. `contains` avec une valeur vide est faux, `not_contains` est vrai.
 
 Les nombres de la barre latérale se calculent une fois par version de `Library` ou changement d'état de la liseuse, jamais dans `render`. Normaliser les valeurs des règles une fois par étagère, pas une fois par livre.
+La fiche 19 fournira les états de présence à l'évaluation de la bibliothèque. Jusque-là, l'app évalue les règles comme lorsque la liseuse est déconnectée.
 
 ## UI
 
@@ -32,5 +33,5 @@ Porter `smart_shelves_test.go`, plus un test par opérateur et le cas « liseuse
 
 ## Checklist
 
-- [ ] Étagères existantes : mêmes nombres que dans la version Go.
-- [ ] 10 étagères sur 10 000 livres : aucun ralentissement au changement de vue.
+- [x] Étagères existantes : les dix étagères du même jeu de données comptent chacune 1 000 livres en Go et en Rust.
+- [x] 10 étagères sur 10 000 livres : ouverture successive des dix vues, avec le résultat attendu à chaque changement.

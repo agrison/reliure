@@ -55,6 +55,7 @@ impl Render for BookDetailPage {
             .child(self.facts(view, cx))
             .child(self.sort_section(view, cx))
             .child(self.reading_section(view, cx))
+            .child(self.notes_section(cx))
             .child(self.koreader_section(view, cx))
             .child(self.files_section(view, cx))
             .child(self.remove_section(view, cx))
@@ -86,18 +87,51 @@ fn labeled(label: SharedString, field: impl IntoElement, cx: &App) -> Div {
 }
 
 impl BookDetailPage {
+    /// Icon buttons with a tooltip: the panel is narrow, labels were cut.
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        h_flex().justify_end().gap_2().child(
-            Button::new("edit")
-                .small()
-                .label(tr(if self.form.is_some() {
-                    "common.cancel"
-                } else {
-                    "detail.edit"
-                }))
-                .disabled(self.saving)
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_edit(window, cx))),
-        )
+        let editing = self.form.is_some();
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .when(
+                !editing && crate::app_state::settings(cx).content_search_enabled,
+                |header| {
+                    header.child(
+                        Button::new("search-book")
+                            .small()
+                            .icon(Icon::new(IconName::Search))
+                            .tooltip(tr("content.searchBook"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.close_sheet(cx);
+                                (this.search_book)(window, cx);
+                            })),
+                    )
+                },
+            )
+            .when(!editing, |header| {
+                header.child(
+                    Button::new("online")
+                        .small()
+                        .icon(Icon::new(IconName::Globe))
+                        .tooltip(tr("metadata.online.title"))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_online(window, cx))),
+                )
+            })
+            .child(
+                Button::new("edit")
+                    .small()
+                    .disabled(self.saving)
+                    .map(|button| {
+                        if editing {
+                            button.label(tr("common.cancel"))
+                        } else {
+                            button
+                                .icon(Icon::new(gpui_kit::assets::IconName::Pencil))
+                                .tooltip(tr("detail.edit"))
+                        }
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_edit(window, cx))),
+            )
     }
 
     fn discard_banner(&self, cx: &mut Context<Self>) -> Div {

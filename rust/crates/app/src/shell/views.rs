@@ -3,21 +3,25 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::reader_ui::ReaderFilter;
 use super::{GroupRow, Shell, ViewMode};
 use crate::cards::{self, CELL_MIN_WIDTH, CardView, GAP};
 use crate::i18n::{tr, tr_args};
+use reliure_core::shelves::DevicePresence;
 
 /// Padding of the page around the grid.
 const PAGE_PADDING: f32 = 24.;
+const BOTTOM_MARGIN: f32 = 20.;
 /// Under the cover: title, authors and the space between them.
 const CAPTION_HEIGHT: f32 = 48.;
 const LIST_ROW_HEIGHT: f32 = 68.;
 const TILE_MIN_WIDTH: f32 = 220.;
-const TILE_HEIGHT: f32 = 76.;
+const TILE_HEIGHT: f32 = 90.;
 const SIDEBAR_WIDTH: f32 = super::SIDEBAR_WIDTH;
 
 /// The grid geometry for a window width.
@@ -38,18 +42,47 @@ fn layout(window: &Window, min_width: f32, cell_height: impl Fn(f32) -> f32) -> 
     }
 }
 
+/// Space under the last row of a grid: its captions are taller than the rows' fixed height, so
+/// without it the end of the list is flush with the bottom of the window and cut.
+fn with_bottom_margin(list: AnyElement) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .pb(px(BOTTOM_MARGIN))
+        .child(list)
+        .into_any_element()
+}
+
 impl Shell {
     pub(super) fn books_page(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.cards.is_empty() {
             return self.empty_books_message(cx);
         }
         match self.view_mode {
-            ViewMode::Grid => self.grid(window, cx),
+            ViewMode::Grid => with_bottom_margin(self.grid(window, cx)),
             ViewMode::List => self.list(cx),
         }
     }
 
-    fn empty_books_message(&self, cx: &App) -> AnyElement {
+    fn empty_books_message(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.reader_filter != ReaderFilter::All {
+            return v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(tr("view.filterEmpty"))
+                .child(
+                    Button::new("reset-reader-filter")
+                        .small()
+                        .ghost()
+                        .label(tr("view.filter.all"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_reader_filter(ReaderFilter::All, cx)
+                        })),
+                )
+                .into_any_element();
+        }
         let query = self.query.trim();
         if !query.is_empty() {
             return super::message(tr_args("view.noResult", &[("query", query)]), cx);
@@ -152,6 +185,7 @@ impl Shell {
     /// The cover with its badges: selection circle, rating, notes and reading progress.
     fn cover(&self, card: &CardView, width: f32, selected: bool, cx: &mut Context<Self>) -> Div {
         let id = card.id;
+        let presence = crate::reader::state(cx).presence.status(id);
         let theme = cx.theme().clone();
         let pill = |text: SharedString| {
             div()
@@ -212,6 +246,19 @@ impl Shell {
                         .bg(hsla(0., 0., 0., 0.4))
                         .child(div().h_full().w(relative(card.progress)).bg(color)),
                 )
+            })
+            .when(presence != DevicePresence::Unknown, |cover| {
+                let present = presence == DevicePresence::Present;
+                let label = tr(if present {
+                    "book.onReader"
+                } else {
+                    "book.absent"
+                });
+                cover.child(div().absolute().bottom(px(11.)).right(px(7.)).child(
+                    pill(label).when(present, |pill| {
+                        pill.bg(theme.success).text_color(theme.background)
+                    }),
+                ))
             })
     }
 
@@ -275,6 +322,7 @@ impl Shell {
     fn list_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let card = &self.cards[index];
         let id = card.id;
+        let present = crate::reader::state(cx).presence.status(id) == DevicePresence::Present;
         let selected = self.selection.contains(&id);
         let theme = cx.theme().clone();
         let (muted, accent) = (theme.muted_foreground, theme.primary);
@@ -329,7 +377,16 @@ impl Shell {
                             .text_xs()
                             .text_color(muted)
                             .child(card.authors.clone()),
-                    ),
+                    )
+                    .when(present, |row| {
+                        row.child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(theme.success)
+                                .child(tr("book.onReaderChip")),
+                        )
+                    }),
             )
             .child(column(180., card.series.clone()))
             .child(column(
@@ -366,29 +423,31 @@ impl Shell {
         } = layout(window, TILE_MIN_WIDTH, |_| TILE_HEIGHT);
         self.keep_first_row_visible(columns, row_height);
         let rows = self.groups.len().div_ceil(columns);
-        uniform_list(
-            "groups",
-            rows,
-            cx.processor(move |this, range: Range<usize>, _window, cx| {
-                range
-                    .map(|row| {
-                        let tiles = cards::row_range(row, columns, this.groups.len());
-                        h_flex()
-                            .h(px(row_height))
-                            .px(px(PAGE_PADDING))
-                            .pt(px(GAP))
-                            .gap(px(GAP))
-                            .children(
-                                tiles.map(|index| this.group_tile(index, kind, cell_width, cx)),
-                            )
-                    })
-                    .collect::<Vec<_>>()
-            }),
+        with_bottom_margin(
+            uniform_list(
+                "groups",
+                rows,
+                cx.processor(move |this, range: Range<usize>, _window, cx| {
+                    range
+                        .map(|row| {
+                            let tiles = cards::row_range(row, columns, this.groups.len());
+                            h_flex()
+                                .h(px(row_height))
+                                .px(px(PAGE_PADDING))
+                                .pt(px(GAP))
+                                .gap(px(GAP))
+                                .children(
+                                    tiles.map(|index| this.group_tile(index, kind, cell_width, cx)),
+                                )
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+            .min_h_0()
+            .into_any_element(),
         )
-        .track_scroll(&self.list_scroll)
-        .flex_1()
-        .min_h_0()
-        .into_any_element()
     }
 
     fn group_tile(
@@ -412,7 +471,8 @@ impl Shell {
             .w(px(width))
             .h(px(TILE_HEIGHT - GAP))
             .flex_none()
-            .px_3()
+            .px_4()
+            .py_2()
             .gap_3()
             .items_center()
             .rounded(px(10.))

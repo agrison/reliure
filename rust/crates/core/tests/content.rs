@@ -69,6 +69,15 @@ fn snippets_return_highlighted_fragments() {
 }
 
 #[test]
+fn html_text_can_start_with_a_multibyte_character() {
+    let html = "<p>📚 Élégance</p><p>&amp;éclat</p><p>&amp;abcdefé</p>";
+    assert_eq!(
+        extract::html_to_text(html.as_bytes()),
+        "📚 Élégance &éclat &abcdefé"
+    );
+}
+
+#[test]
 fn occurrences_expand_several_mentions_in_one_fragment() {
     let db = common::db();
     indexed(
@@ -390,4 +399,22 @@ fn reindex_all_runs_on_every_book_and_can_be_cancelled() {
     content::clear(&db).unwrap();
     let cancelled = content::reindex_all(&db, None, &AtomicBool::new(true), |_, _| {}).unwrap();
     assert!(cancelled.indexed < 12);
+}
+
+#[test]
+fn reindex_skips_a_book_deleted_after_listing() {
+    let db = common::db();
+    let gone = common::add(&db, &common::titled("Deleted book"));
+    let still_here = common::add(&db, &common::titled("Kept book"));
+    db.write(|tx| books::delete(tx, gone)).unwrap();
+    let summary = content::reindex_all(
+        &db,
+        Some(vec![gone, still_here]),
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.failed, 1, "only the existing book has no file");
+    assert_eq!(common::count(&db, "content_index"), 1);
 }

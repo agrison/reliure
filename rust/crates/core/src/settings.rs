@@ -59,7 +59,10 @@ pub struct Settings {
     pub content_search_enabled: bool,
     /// `minimal`, `phrase` or `paragraph`.
     pub content_search_context: String,
+    /// Fetch KOReader's statistics each time the reader connects.
     pub reading_stats_enabled: bool,
+    /// Read the progress and annotations of the books on the reader each time it connects.
+    pub koreader_sync_on_connect: bool,
     /// Keys written by another version of the program.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
@@ -89,10 +92,14 @@ impl Default for Settings {
             content_search_enabled: false,
             content_search_context: "minimal".into(),
             reading_stats_enabled: false,
+            koreader_sync_on_connect: false,
             extra: serde_json::Map::new(),
         }
     }
 }
+
+/// The theme codes the application knows (`app/src/themes.rs`).
+pub const THEMES: [&str; 6] = ["system", "light", "dark", "premium", "ocean", "sand"];
 
 impl Settings {
     /// Fills in defaults for empty or invalid values. `default_library_dir` stands in for an
@@ -114,7 +121,7 @@ impl Settings {
         if !["minimal", "phrase", "paragraph"].contains(&self.content_search_context.as_str()) {
             self.content_search_context = "minimal".into();
         }
-        if !["system", "light", "dark"].contains(&self.theme.as_str()) {
+        if !THEMES.contains(&self.theme.as_str()) {
             self.theme = "system".into();
         }
         if !LANGUAGES.contains(&self.language.as_str()) {
@@ -144,6 +151,15 @@ impl Settings {
         let settings = settings.normalize(default_library_dir);
         settings.save(db)?;
         Ok(settings)
+    }
+
+    /// The settings as they are in the database now, without writing anything back (a background
+    /// thread that must see the user's latest choices).
+    pub fn read(db: &Db, default_library_dir: &str) -> Result<Settings> {
+        let values = db.read(read_rows)?;
+        let settings: Settings = serde_json::from_value(serde_json::Value::Object(values))
+            .context("the settings in the database are not valid")?;
+        Ok(settings.normalize(default_library_dir))
     }
 
     /// Writes every key in one transaction.

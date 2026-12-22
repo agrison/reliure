@@ -80,12 +80,7 @@ pub fn detail_view(
     let book = library.book(id)?;
     let reading = library.reading.get(&id).cloned();
     let language = settings.language.as_str();
-    let remote =
-        if book.remote_path_override_enabled && !book.remote_path_override.trim().is_empty() {
-            book.remote_path_override.clone()
-        } else {
-            remote_path::render(&settings.remote_path_template, book)
-        };
+    let remote = remote_path::for_book(&settings.remote_path_template, book);
     let (managed, external) = count_files(book, &settings.library_dir);
     Some(DetailView {
         id,

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use jiff::Timestamp;
 use rusqlite::Transaction;
 
@@ -53,7 +53,7 @@ struct Extracted {
 /// one transaction. A file that cannot be read is recorded as failed, not returned as an error.
 pub fn index_book(db: &Db, book_id: i64) -> Result<IndexOutcome> {
     let extracted = extract_book(db, book_id)?;
-    store(db, extracted)
+    store(db, extracted)?.with_context(|| format!("book {book_id} no longer exists"))
 }
 
 fn extract_book(db: &Db, book_id: i64) -> Result<Extracted> {
@@ -100,30 +100,42 @@ fn best_file(files: Vec<(i64, PathBuf, String)>) -> Option<(i64, PathBuf, String
         .cloned()
 }
 
-fn store(db: &Db, extracted: Extracted) -> Result<IndexOutcome> {
+fn store(db: &Db, extracted: Extracted) -> Result<Option<IndexOutcome>> {
     let Extracted {
         book_id,
         file_id,
         result,
     } = extracted;
-    db.write(|tx| match result {
-        Ok(fragments) => write_fragments(tx, book_id, file_id, fragments),
-        Err(message) => {
-            tx.execute("DELETE FROM content_fts WHERE book_id = ?1", [book_id])?;
-            tx.execute(
-                "INSERT INTO content_index (book_id, file_id, status, chars, error, indexed_at)
+    db.write(|tx| {
+        // A book can be deleted while its file is being read.
+        let exists = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM book WHERE id = ?1)",
+            [book_id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !exists {
+            return Ok(None);
+        }
+        let outcome = match result {
+            Ok(fragments) => write_fragments(tx, book_id, file_id, fragments)?,
+            Err(message) => {
+                tx.execute("DELETE FROM content_fts WHERE book_id = ?1", [book_id])?;
+                tx.execute(
+                    "INSERT INTO content_index (book_id, file_id, status, chars, error, indexed_at)
                  VALUES (?1, ?2, 'failed', 0, ?3, ?4)
                  ON CONFLICT (book_id) DO UPDATE SET file_id = excluded.file_id, status = 'failed',
                      chars = 0, error = excluded.error, indexed_at = excluded.indexed_at",
-                (
-                    book_id,
-                    file_id,
-                    truncate_bytes(&message, MAX_ERROR_BYTES),
-                    Timestamp::now().to_string(),
-                ),
-            )?;
-            Ok(IndexOutcome::Failed(message))
-        }
+                    (
+                        book_id,
+                        file_id,
+                        truncate_bytes(&message, MAX_ERROR_BYTES),
+                        Timestamp::now().to_string(),
+                    ),
+                )?;
+                IndexOutcome::Failed(message)
+            }
+        };
+        Ok(Some(outcome))
     })
 }
 
@@ -226,9 +238,10 @@ pub fn reindex_all(
         drop(sender);
         for extracted in receiver {
             match store(db, extracted?)? {
-                IndexOutcome::Indexed => summary.indexed += 1,
-                IndexOutcome::Empty => summary.empty += 1,
-                IndexOutcome::Failed(_) => summary.failed += 1,
+                Some(IndexOutcome::Indexed) => summary.indexed += 1,
+                Some(IndexOutcome::Empty) => summary.empty += 1,
+                Some(IndexOutcome::Failed(_)) => summary.failed += 1,
+                None => {}
             }
             done += 1;
             on_progress(done, summary.total);

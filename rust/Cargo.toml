@@ -1,4 +1,6 @@
 [workspace]
+# Patched third-party crates (see vendor/*/RELIURE_PATCH.md): not our crates.
+exclude = ["vendor"]
 resolver = "3"
 members = ["crates/core", "crates/app"]
 
@@ -32,6 +34,15 @@ quick-xml = "0.43"
 regex = "1"
 memchr = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+tiny_http = "0.12"
+if-addrs = "0.16"
+percent-encoding = "2"
+# Online metadata sources (Google Books, Open Library, BnF) and their covers.
+ureq = "3"
+# The Project Gutenberg catalogue.
+csv = "1"
+# KOReader sidecars are Lua tables: evaluated as pure data in a bare Luau machine.
+mlua = { version = "0.12", features = ["luau", "send"] }
 
 # Faster builds: less debug info for our code, dependencies (GPUI…) optimized once.
 [profile.dev]
@@ -44,3 +55,8 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[patch.crates-io]
+# Windows shaders compiled at run time, so that Windows builds can be made from macOS
+# (see vendor/gpui_renderer_d3d11/RELIURE_PATCH.md).
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
