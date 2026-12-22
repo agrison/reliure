@@ -1,401 +1,149 @@
 # Architecture
 
-Reliure is a cross-platform desktop ebook library manager. The backend is 100 %
-Go; the UI is a lightweight web frontend rendered in the system webview via
-[Wails v3](https://v3.wails.io). See `AGENTS.md` for the session-by-session
-plan and product scope.
+Reliure est une application de bureau (Rust + GPUI, via `gpui-kit`) qui gère une bibliothèque d'EPUB et de PDF et l'envoie vers une liseuse KOReader. Ce document décrit ce qui existe ; l'historique des décisions est dans [RUST.md](RUST.md) et [docs/port/](docs/port/), le schéma de la base dans [DB.md](DB.md). L'ancienne version Go + Wails est dans `go_old/` (son ARCH.md aussi).
 
-## Guiding principle: the framework is an implementation detail
+## Principes
 
-All real functionality lives in framework-agnostic packages under `internal/`.
-The Wails binary is just one entry point on top of them; a future headless
-`cmd/cli` (a pure OPDS server for a NAS/VPS) reuses the exact same packages.
-This keeps us insulated from Wails v3's moving alpha tooling — if we ever had to
-drop to v2 or another shell, `internal/` would be untouched.
+- **Le métier ne connaît pas l'interface.** Tout vit dans la crate `reliure-core`, qui n'importe pas GPUI et se teste seule. La crate `reliure` (le binaire) ne fait que dessiner et câbler.
+- **Du Rust « à la Go ».** Fonctions et structures simples, modules qui s'appellent directement, `anyhow::Result` avec `.context(…)`. Pas de trait ni de générique sans deuxième utilisateur, pas de `unsafe`, pas de macro maison, pas de `Rc<RefCell>`.
+- **Rapide.** Toute la bibliothèque est en mémoire (`Library`) : tri, filtre et recherche de titres ne touchent jamais le disque. Mesures sur 10 000 livres : première grille en ~140 ms, ~142 Mo de mémoire, chargement de la bibliothèque 25 ms.
+- **La base est la source de vérité**, y compris les réglages. Les fichiers (EPUB, PDF) ne sont modifiés que sur demande.
+
+## Vue d'ensemble
 
 ```
-cmd/
-  app/          Wails v3 desktop entry point (thin glue)
-  cli/          (later) headless / server mode
-internal/
-  core/         models, SQLite, migrations, repositories, full-text search
-  formats/      FormatHandler interface + registry (extensibility seam)
-    epub/       EPUB parser + cover/thumbnail extraction (Session 2, done)
-    pdf/        PDF Info metadata parser
-  library/      import pipeline: dedup, file organisation, thumbnails (Session 3, done)
-  settings/     persisted user preferences (import mode, library dir, OPDS)
-  opds/         OPDS pull catalog over net/http (Session 6, done)
-  calibre/      Calibre "smart device" wireless protocol (Session 7, done)
-  device/       per-reader `.reliure` inventories (Session 8, done)
-  hooks/        user scripting on lifecycle events (Session 10)
-frontend/       Svelte + Vite UI, embedded into the binary
+                         ┌─────────────── crate reliure (GPUI) ────────────────┐
+  actions utilisateur ──▶│ shell + pages  ── lisent ──▶ AppData.library (Arc)  │
+                         │      │                          ▲                   │
+                         │      └─ tâche en arrière-plan ──┘ reload()          │
+                         └──────────────────────────────────────────────────────┘
+                                   ▲  AppEvent (async-channel)
+  threads : OPDS, Calibre sans fil, import, surveillance, indexation
+                                   │
+                         ┌─────────────── crate reliure-core ──────────────────┐
+                         │ catalog, library, device_sync…  ──▶  Db (SQLite)    │
+                         └──────────────────────────────────────────────────────┘
 ```
 
-## Package interaction map
+Une seule boucle à retenir : **une écriture passe par la base, puis on recharge toute la `Library`, puis l'interface se redessine.** Pas de cache à invalider livre par livre.
 
-The app layer wires UI-facing services to framework-agnostic packages. Most
-packages do not know Wails exists; they communicate through plain Go types and
-small interfaces.
+## Les deux crates
 
-```mermaid
-flowchart LR
-    UI["frontend<br/>Svelte + generated bindings"]
-    APP["cmd/app<br/>Wails services"]
-    CORE["internal/core<br/>SQLite, repos, FTS"]
-    FORMATS["internal/formats<br/>registry + thumbnails"]
-    EPUB["internal/formats/epub"]
-    PDF["internal/formats/pdf"]
-    LIB["internal/library<br/>import pipeline"]
-    SETTINGS["internal/settings<br/>JSON preferences"]
-    OPDS["internal/opds<br/>HTTP OPDS catalog"]
-    CALIBRE["internal/calibre<br/>UDP discovery + TCP session"]
-    DEVICE["internal/device<br/>.reliure inventory"]
-    KOREADER["internal/koreader<br/>.sdr progress + annotations"]
-    METADATA["internal/metadata<br/>online metadata providers"]
-    GUTENBERG["internal/gutenberg<br/>public-domain catalog"]
-    HOOKS["internal/hooks<br/>script events"]
+### `reliure-core` (`crates/core/src/`)
 
-    UI --> APP
-    APP --> CORE
-    APP --> LIB
-    APP --> SETTINGS
-    APP --> OPDS
-    APP --> CALIBRE
-    APP --> DEVICE
-    APP --> KOREADER
-    APP --> METADATA
-    APP --> GUTENBERG
-    APP --> FORMATS
-    APP -. blank imports .-> EPUB
-    APP -. blank imports .-> PDF
+| Module | Rôle |
+|---|---|
+| `db`, `paths`, `settings` | Connexion SQLite unique, migrations embarquées, dossiers de l'application, réglages (table `setting`) |
+| `models`, `books`, `relations`, `search`, `collate` | Livres, auteurs, séries, tags ; écriture et recherche FTS5 ; tri insensible à la casse et aux accents |
+| `snapshot` | `Library` : tout ce que l'interface affiche, chargé en une fois (voir plus bas) |
+| `reading`, `shelves` | Progression, notes, annotations ; étagères intelligentes (règles évaluées en mémoire) |
+| `formats` | EPUB (lecture et réécriture de l'OPF), PDF (métadonnées, couverture), vignettes |
+| `library` | Import (copie ou référence), organisation des dossiers, couvertures, chemin distant (gabarit) |
+| `catalog` | Opérations qui changent les livres : édition, lot, édition rapide, suppression, métadonnées en ligne |
+| `content` | Extraction du texte, index FTS5 du contenu, recherche dans les livres |
+| `opds` | Serveur de catalogue OPDS (`tiny_http`) |
+| `calibre` | Protocole « smart device » de Calibre : découverte UDP, session TCP, `SEND_BOOK`, lecture de fichiers |
+| `device`, `device_sync` | Inventaire `.reliure` par liseuse, présence des livres, envoi |
+| `koreader`, `koreader_sync`, `koreader_stats` | Lecture des fichiers `.sdr` (Lua), fusion de la progression et des annotations, statistiques de `statistics.sqlite3` |
+| `dashboard` | Agrégats du tableau de bord |
+| `metadata`, `discover` | Google Books, Open Library, BnF ; catalogues Gutenberg et Standard Ebooks |
+| `watch_folder` | Dossier surveillé |
 
-    LIB --> CORE
-    LIB --> FORMATS
-    LIB --> SETTINGS
-    EPUB --> FORMATS
-    PDF --> FORMATS
+Les modules d'un même dossier (`catalog/`, `calibre/`…) se découpent par sujet, pas par couche. Les tests d'intégration sont dans `crates/core/tests/` avec des EPUB et PDF fabriqués : jamais de vrais livres.
 
-    OPDS --> CORE
-    CALIBRE --> CORE
+### `reliure` (`crates/app/src/`)
+
+| Fichier ou dossier | Rôle |
+|---|---|
+| `main.rs`, `startup_error.rs`, `logging.rs` | Démarrage, fenêtre, erreur affichée si la base ne s'ouvre pas |
+| `app_state.rs` | Global `AppData` (voir plus bas), évènements, notifications |
+| `shell.rs`, `shell/` | Fenêtre principale : barre latérale, barre d'outils, grille, liste, groupes, import, actions par lot |
+| `nav.rs` | Routes, filtres, lignes de la barre latérale, tris : pure logique, testée |
+| `book_detail/`, `quick_edit/`, `settings_page/`, `dashboard_page/`, `discover_page/`, `shelf_page/`, `annotations_page.rs` | Les pages |
+| `cards.rs`, `cover_cache.rs` | Cartes de livres ; cache LRU de couvertures décodées |
+| `reader.rs`, `koreader.rs`, `opds.rs`, `watch.rs`, `indexing.rs` | Câblage des services du cœur à l'interface (liseuse, synchro, OPDS, dossier surveillé, indexation) |
+| `i18n.rs`, `themes.rs`, `assets.rs` | Traductions (`locales/app.yml`, 5 langues), thèmes de couleurs, icônes et images embarquées |
+
+Les couleurs viennent toujours du thème (`cx.theme()`), les textes de `tr()` / `tr_args()`. Un test vérifie que chaque clé utilisée existe dans les cinq langues.
+
+## L'état partagé
+
+### `Library`
+
+```rust
+pub struct Library {
+    pub books: Vec<Book>,                  // triés par clé de titre
+    pub reading: HashMap<i64, ReadingState>,
+    pub annotation_counts: HashMap<i64, usize>,
+    pub authors: Vec<Group>,               // triés par nom affiché
+    pub series: Vec<Group>,
+    pub tags: Vec<Group>,
+    pub shelves: Vec<SmartShelf>,
+    // index par id et clés de tri précalculées (auteur, série)
+}
 ```
 
-## Layers
+Un `Library` est **immuable** une fois publié (`Arc`). Les vues travaillent sur des `Vec<i64>` ou des indices, jamais sur des copies de `Book`. Les tris (`Sorting { by, descending }`) et les filtres sont des fonctions de `Library` : quelques millisecondes sur 10 000 livres. Ne sont pas dedans : le texte des livres, le texte des annotations, les statistiques KOReader (chargés à la demande).
 
-- **`internal/core`** — the heart. Owns the domain models (`Book`, `Author`,
-  `Series`, `Tag`, `File`), the SQLite database, a small home-grown migration
-  runner, the repositories (CRUD, listing by author/series, pagination) and
-  FTS5 search. Zero dependency on Wails or the frontend. Fully unit-tested
-  against an in-memory database. See `DB.md` for the data model.
+### `AppData` et les évènements
 
-- **`internal/formats`** — the extensibility seam. `FormatHandler` is the
-  contract every format implements (`Format`, `CanHandle`, `Metadata`,
-  `Cover`); a `Registry` dispatches a file to the first handler that accepts it.
-  Handlers produce a neutral `BookMetadata` that the `library` layer maps onto
-  `core` models, so parsing stays independent of storage. Adding a format is one
-  new package that registers itself — the import pipeline and database stay
-  unchanged. **`formats/epub`** parses container.xml → OPF → Dublin Core plus
-  Calibre (`calibre:series`…) and EPUB3 (`refines`, `belongs-to-collection`)
-  metadata, resolves covers through a fallback chain, and generates JPEG
-  thumbnails. **`formats/pdf`** parses the standard PDF Info dictionary
-  (`Title`, `Author`, `Subject`, `Keywords`, `CreationDate`) and intentionally
-  does not rasterize covers yet. Handlers are tolerant: malformed or sparse
-  inputs never panic and degrade to a filename title. They self-register into
-  `formats.Default` via `init` (blank-import idiom).
+`AppData` est un global GPUI : la base, la `Library` courante, les réglages, un compteur `version`, les notifications. Le dessin ne lit que cela.
 
-- **`internal/library`** — the import pipeline. Detects a file's format via the
-  registry, extracts metadata, deduplicates (SHA-256 for identical files; a
-  title+author heuristic to attach a new format to an existing book), copies the
-  file into `LibraryDir/Author/Title/`, inserts it via `core`, and caches a JPEG
-  cover thumbnail. Imports run on a worker pool: parsing/hashing/cover extraction
-  fan out across workers, while a **single committer goroutine** performs the DB
-  writes — this keeps SQLite's lone writer happy and makes deduplication
-  race-free without locks. Progress is reported per file through a callback, in
-  completion order.
+- `reload(cx)` charge une nouvelle `Library` sur l'exécuteur d'arrière-plan et ne publie que **la dernière demande** (un numéro de séquence écarte les résultats périmés). Ne jamais toucher au global quand rien ne change : les observateurs se relanceraient en boucle.
+- Les threads (OPDS, Calibre, import, surveillance, indexation) parlent à l'interface par un canal `async-channel` : `AppEvent` (`LibraryChanged`, `ImportProgress`, `ReaderConnection`, `Error`…). Plusieurs `LibraryChanged` d'affilée font un seul rechargement.
 
-- **`internal/settings`** — persisted user preferences as JSON in the OS config
-  dir (`settings.json`), behind a concurrency-safe `Store` with atomic writes
-  and defaults. The headline preference is the **import mode**:
-  - `copy` — Reliure copies imported files into a managed library tree
-    (`Author/Title/`); it owns those copies.
-  - `reference` — files are indexed where they already live; `file.path` points
-    at the user's original and nothing is copied. Ideal for an existing
-    collection the user doesn't want duplicated.
-  The two are exclusive. Cover thumbnails are cached by Reliure in both modes.
-  The pipeline never deletes a referenced original, only copies it made. The
-  same store also persists KOReader remote-path templates and OPDS server
-  preferences (`enabled`, `port`).
+### Base
 
-- **`internal/opds`** — a framework-agnostic OPDS 1.x pull catalog built on
-  `net/http`. It exposes navigation feeds (root, recent books, authors, series),
-  OpenSearch, acquisition entries for EPUB files (`application/epub+zip`), and
-  cached cover images. The HTTP layer depends on a narrow `Catalog` interface;
-  `CoreCatalog` adapts `internal/core` repositories, so the same handler can run
-  in the Wails app today and in a future headless CLI later.
+`Db { path, conn: Mutex<Connection> }` avec `read(|conn| …)` et `write(|tx| …)` : une seule connexion, WAL, écritures en transaction annulée si la fermeture échoue. Garder le verrou **court** : pas de lecture de fichier, de réseau ni d'image sous le verrou. Les migrations (`crates/core/migrations/`, 0001 à 0010) sont embarquées ; on n'en modifie jamais une déjà appliquée, on en ajoute une.
 
-- **`internal/calibre`** — the Calibre wireless push protocol used by KOReader.
-  Reliure answers UDP discovery, accepts the TCP session, performs the
-  initialization/device-info handshake, keeps the connection alive, and sends
-  files through `SEND_BOOK`. `Session.SendBook` is the book-specific helper;
-  `Session.SendFile` is the lower-level primitive used for auxiliary files such
-  as `.reliure`.
+## Fichiers sur le disque
 
-- **`internal/device`** — the per-reader inventory manifest. After successful
-  Calibre sends, Reliure updates a versioned JSON document with local book/file
-  ids, remote path, format, size, SHA-256, sent date and display metadata. The
-  manifest is cached locally under the config directory and sent to the device
-  as `.reliure`. The UI marks books present/absent from this inventory; because
-  it persists on disk keyed by device name, `CalibreService.BookStates` falls
-  back to the **last connected device** (`settings.LastDeviceName`) when no
-  reader is currently connected, so presence stays visible offline and refreshes
-  on the next connection. This also powers the library's on-device filter
-  (all / on-reader / not-on-reader). Direct remote reads of `.reliure` are
-  intentionally left isolated for a later protocol extension.
+Dossier de configuration : `~/Library/Application Support/reliure`, `%AppData%\reliure` ou `~/.config/reliure`. La variable `RELIURE_CONFIG_DIR` le remplace (tests, copies de travail).
 
-- **Smart shelves** — persisted in `smart_shelf` as rule JSON, not as
-  materialised book lists. `LibraryService` evaluates them against hydrated
-  books, reading states and, when a reader is connected, the cached `.reliure`
-  inventory. Membership therefore updates automatically after metadata edits,
-  reading syncs and sends to the reader.
+| Élément | Contenu |
+|---|---|
+| `library.db` | SQLite : livres, relations, lecture, étagères, index du contenu, statistiques, réglages |
+| `covers/<id>.jpg` | Vignettes de 400 px |
+| `devices/<nom>.json` | Inventaire local par liseuse (schéma v1), copie de `.reliure` |
+| `gutenberg/`, `standardebooks/` | Catalogues téléchargés |
+| `Library/` | Livres copiés, rangés par auteur et titre (dossier par défaut ; mode « référence » possible) |
 
-- **`internal/metadata`** — online metadata enrichment. A `Provider` interface
-  with three key-less implementations: Google Books (rich: descriptions,
-  categories, covers), OpenLibrary (editions — an ISBN query uses the
-  edition-precise `api/books` endpoint so the cover/ISBN match the exact edition,
-  a title query uses fuzzy `search.json`), and the BnF SRU catalogue (French
-  authority: correct French titles/publishers/language, no cover/ISBN). A
-  `Client` fans a query out to all providers concurrently (with a descriptive
-  User-Agent), merges duplicate editions (by ISBN-13 or title+author+language)
-  and ranks them so the caller's preferred language surfaces first without hiding
-  other editions. Results are neutral `Candidate`s (it does not import
-  `internal/core`), letting the app layer offer a per-field, editable merge to
-  the user. `Client.FetchImage` downloads a chosen cover for the app to thumbnail.
+Un `settings.json` d'une ancienne version est lu une seule fois, puis ignoré.
 
-- **`internal/gutenberg`** — Project Gutenberg discovery off the official
-  catalogue CSV (~21 MB, ~90k rows), downloaded once and cached under the config
-  dir (refreshed after a month). A `Catalog` parses it into memory and searches
-  there — instant, offline, with real language filtering — deliberately avoiding
-  the Gutendex proxy, whose uncached queries take tens of seconds. Cover and EPUB
-  URLs follow Gutenberg's fixed naming convention (no per-book API call), and
-  `Download` streams the EPUB, trying the URL variants in order. Independent of
-  `internal/core`/`internal/library`; the app layer downloads the EPUB to a temp
-  file and feeds it to the normal import pipeline (forced copy mode).
+## Flux principaux
 
-- **`internal/koreader`** — reads KOReader's per-book `.sdr` sidecars
-  (`metadata.<ext>.lua`) to recover reading progress, status and annotations
-  (highlights + notes). The sidecar is a Lua `return { ... }` table, evaluated
-  with a sandboxed `gopher-lua` state — no standard library is opened and a
-  deadline guards evaluation, so a sidecar is treated as pure data, never code.
-  Both the modern unified `annotations` array and the legacy
-  `highlight`/`bookmarks` layout are understood. `Scan` walks a folder (USB /
-  synced copy); `Parse` handles bytes fetched over the wire. The app layer
-  matches each sidecar to a library book.
+### Import
+Choix de fichiers, dossier ou glisser-déposer (ou dossier surveillé) → détection du format → métadonnées → déduplication (SHA-256, puis titre et auteur) → copie ou référence → insertion → vignette. Des threads en parallèle, progression par `AppEvent::ImportProgress`, un seul rechargement à la fin ; l'indexation du contenu se fait ensuite en tâche de fond.
 
-  Sidecars can also be read **over the live Calibre WiFi connection** — no USB.
-  KOReader's plugin implements `GET_BOOK_FILE_SEGMENT` and resolves the requested
-  `lpath` by plain concatenation under its inbox (no book-DB lookup), so
-  `Session.GetFile` reads any file — including a book's `.sdr/metadata.<ext>.lua`.
-  `CalibreService.SyncReadingFromDevice` walks the `.reliure` inventory (which
-  maps each `lpath` → book id, giving exact matching), fetches each sidecar and
-  stores progress + annotations. Missing files reply NOOP, so it never blocks.
-  Device sync is **one-directional**: `ReadingRepo.MergeDeviceState` only advances
-  Reliure's progress (comparing an effective percent where "complete" = 1), never
-  rolls back a status the user set by hand — and Reliure never writes to the
-  device. Reading status/progress can also be set **manually**
-  (`LibraryService.SetReadingState`, by percentage or page), so the tracking works
-  with no reader connected at all.
+### Édition
+Le formulaire (une fiche ou un lot, ou le tableau d'édition rapide) appelle `catalog::update_book` : la base d'abord, puis le déplacement des dossiers, avec retour en arrière en cas d'échec. La réécriture de l'OPF dans l'EPUB est une option, désactivée par défaut.
 
-## KOReader / Calibre Wireless Protocol
+### OPDS (la liseuse tire)
+`opds::server` écoute sur un port configurable, sert le catalogue (récents, auteurs, séries, recherche OpenSearch), les fichiers et les vignettes. Chaque requête lit une `Library` à jour.
 
-Reliure implements the Calibre "smart device" protocol subset used by KOReader's
-wireless plugin. The protocol gives us two workflows over the same live
-connection: push books to the reader, then later fetch KOReader sidecars to
-mirror reading state.
-
-```mermaid
-sequenceDiagram
-    participant UI as Svelte UI
-    participant App as CalibreService (cmd/app)
-    participant Calibre as internal/calibre
-    participant Device as internal/device
-    participant Reader as KOReader wireless.koplugin
-    participant Core as internal/core
-    participant KR as internal/koreader
-
-    Reader->>Calibre: UDP discovery broadcast
-    Calibre-->>Reader: discovery response with TCP port
-    Reader->>Calibre: TCP connect
-    Calibre->>Reader: length-prefixed JSON handshake request
-    Reader-->>Calibre: GET_INITIALIZATION_INFO / GET_DEVICE_INFORMATION / NOOP responses
-
-    UI->>App: SendBooks(book ids)
-    App->>Core: load book files + metadata
-    App->>Calibre: SEND_BOOK for each selected file
-    Calibre-->>Reader: book bytes + remote lpath
-    App->>Device: update cached inventory
-    App->>Calibre: SEND_BOOK .reliure
-    Calibre-->>Reader: inventory file
-    App-->>UI: progress + result
-
-    UI->>App: Sync reading from connected reader
-    App->>Device: read cached .reliure inventory
-    loop each inventory entry
-        App->>Calibre: GET_BOOK_FILE_SEGMENT lpath + ".sdr/metadata.{ext}.lua"
-        Calibre-->>Reader: request sidecar segment
-        Reader-->>Calibre: sidecar bytes or NOOP if missing
-        App->>KR: parse Lua sidecar as data
-        App->>Core: merge reading_state + annotations
-    end
-    App-->>UI: updated progress and annotations
-```
-
-Important details:
-
-- Discovery is UDP; the session itself is TCP with length-prefixed JSON
-  messages.
-- Reliure implements only the opcodes needed for this workflow:
-  initialization/device-info, keepalive, `SEND_BOOK`, and file segment reads for
-  KOReader sidecars.
-- Remote paths are computed before sending from the global KOReader path
-  template or a per-book override.
-- `.reliure` is sent as an ordinary file through the same `SEND_BOOK` path. It
-  maps each remote `lpath` back to Reliure's local book/file ids.
-- Reading sync is read-only. Reliure fetches `.sdr` sidecars, parses them, and
-  merges progress forward; it never writes reading state back to KOReader.
-
-- **`cmd/app`** — the desktop shell. Creates the Wails application, registers Go
-  *services* whose public methods are callable from JS, and opens the main
-  window. It stays deliberately thin: it wires `internal/*` to the UI and holds
-  no business logic. `App` exposes a `Ping()` health check; `LibraryService`
-  wraps the importer and the catalog. Import: `ChooseAndImport()` opens a native
-  picker (multiple EPUB/PDF files and/or folders); `ImportPaths()` handles a mix of
-  files and directories and is also the target of window drag-and-drop — both
-  build an importer from the *current* settings (so a mode change takes effect at
-  once) and forward progress as `import:progress` / `import:done` events.
-  Catalog: `Books`/`Search`/`BooksBy{Author,Series,Tag}` return `BookCard`s,
-  `Authors`/`SeriesList`/`Tags` feed the sidebar with counts, `Book` returns the
-  detail. `QuickEditRows`/`SaveQuickEdits` power the spreadsheet-like bulk
-  metadata editor and deliberately reuse the normal `UpdateBook` path, so file
-  moves, metadata mirroring and validation stay consistent. `SearchOnlineMetadata`
-  queries `internal/metadata` for candidate editions and `ApplyOnlineMetadata`
-  applies the user's field-by-field choices (again through `UpdateBook`) plus an
-  optional downloaded cover. `SearchGutenberg`/`ImportGutenbergBook` back the
-  "Découvrir" view: browse Project Gutenberg and add a book's EPUB (downloaded to
-  a temp file, then run through the shared import core in copy mode).
-  `KOReaderService` mirrors reading progress and annotations from a KOReader
-  library folder (`ChooseFolderAndSync`/`Sync`): it scans `.sdr` sidecars via
-  `internal/koreader`, matches each to a book (title+author, then file basename,
-  then a unique title), and upserts `reading_state` + `annotation`;
-  `ReadingStates` feeds the grid's progress bars and annotation badges.
-  `StatsService.Dashboard` assembles the analytics dashboard from a handful of
-  aggregate queries (`internal/core/stats.go`: file size/format/language counts,
-  additions per month) plus reading breakdown and the device inventory; the
-  frontend renders it with dependency-free SVG/CSS charts (single-hue magnitude
-  bars + a labelled reading status bar). `SettingsService`
-  reads/writes preferences. `OPDSService` starts, stops and reports the local
-  pull catalog URL. `CalibreService` controls the push server, sends books,
-  updates/sends `.reliure`, and exposes per-book device presence states to the
-  UI. Cover thumbnails are served as files by a custom asset handler
-  (`/covers/…` from the cover cache), never inlined as base64.
-
-- **`frontend`** — Svelte 5 + Vite, TypeScript. The library UI: a sidebar
-  (All / Authors / Series / Tags, with counts) drives a main area that toggles
-  between a cover grid and a list, with instant debounced full-text search,
-  sorts, a book detail drawer, a quick-edit table, a settings modal and a
-  drag-and-drop overlay. Components live in `src/lib/`; `src/lib/api.ts`
-  re-exports the generated bindings under a short path. It talks to Go exclusively through the
-  **generated bindings** (`frontend/bindings/…`), which give strongly-typed
-  JS/TS wrappers around the bound Go methods and models. No hand-written IPC.
-
-## Go ↔ JS data flow
+### Calibre sans fil (le poste pousse)
+La liseuse diffuse en UDP ; Reliure répond avec son port TCP ; la session échange des messages JSON préfixés par leur longueur. Seuls les codes nécessaires sont implémentés : informations d'initialisation et de l'appareil, `NOOP`, `SEND_BOOK`, lecture de segments de fichier.
 
 ```
-Svelte component
-  → import { App } from "…/bindings/github.com/agrison/reliure/cmd/app"
-  → App.Ping()                         (typed async call)
-      → Wails runtime (system webview bridge)
-          → Go: (*App).Ping() returns PingResult
-      ← PingResult marshalled to JS
-  ← rendered in the UI
+Liseuse (KOReader)                  Reliure
+  UDP : « je suis là »  ─────────▶  découverte → réponse avec le port TCP
+  connexion TCP         ─────────▶  session (thread dédié)
+  ◀───────────────────  GET_INITIALIZATION_INFO, GET_DEVICE_INFORMATION, NOOP
+  ◀───────────────────  SEND_BOOK (un fichier à la fois) puis `.reliure`
+  ◀───────────────────  GET_BOOK_FILE_SEGMENT : `.sdr/metadata.<ext>.lua`, statistics.sqlite3
 ```
 
-Bindings are regenerated by the Taskfile during every frontend/app build, so
-the TS API can never drift from the Go signatures. Assets are served to the
-webview by an in-process HTTP asset server backed by the embedded frontend.
+- Le chemin distant de chaque livre vient d'un gabarit global (ou d'un chemin propre au livre) évalué avant l'envoi.
+- `.reliure` est un fichier JSON versionné qui relie chaque chemin distant aux ids locaux ; il sert de mémoire de ce qui est sur la liseuse. Il ne contient aucun chemin de la machine.
+- La lecture est à sens unique : Reliure lit les fichiers `.sdr` (Lua analysé comme données, jamais exécuté) et fusionne la progression, la note et les annotations vers la base ; elle n'écrit jamais l'état de lecture dans KOReader.
+- À la connexion, si les options sont cochées, la synchro de lecture et la récupération des statistiques partent seules.
 
-### Binding generation rule
+## Tests et vérifications
 
-Never hand-edit `frontend/bindings/**`, never create binding files manually, and
-never hardcode Wails method IDs. Wails v3 generates the stable IDs used by
-`$Call.ByID(...)`; guessing them from hashes is wrong and breaks runtime calls.
+- `cargo test --workspace` : tests unitaires dans les modules, tests d'intégration du cœur avec des bases en mémoire et des fichiers fabriqués ; serveurs OPDS et Calibre testés sur des sockets locaux.
+- `cargo clippy --workspace --all-targets -- -D warnings` et `cargo fmt --all` doivent passer.
+- Les essais à l'écran se font sur un dossier jetable (`RELIURE_CONFIG_DIR`), jamais sur la vraie bibliothèque. Variables de développement : `RELIURE_START_PAGE`, `RELIURE_OPEN_BOOK`, `RELIURE_IMPORT`, `RELIURE_START_VIEW`. L'exemple `make_library` fabrique une bibliothèque synthétique.
 
-After changing any exported service method or frontend-facing model, run the
-project task that owns binding generation:
+## Construire et distribuer
 
-```
-GOCACHE=/private/tmp/reliure-go-cache PATH=/Users/alex/go/bin:$PATH \
-  /Users/alex/go/bin/wails3 task common:generate:bindings -f
-```
-
-For a frontend build, use the Taskfile as well:
-
-```
-GOCACHE=/private/tmp/reliure-go-cache PATH=/Users/alex/go/bin:$PATH \
-  /Users/alex/go/bin/wails3 task common:build:frontend -f
-```
-
-The top-level build tasks call the same chain. If `wails3` is already on PATH,
-the explicit `/Users/alex/go/bin/` prefix is optional; the important part is to
-let the Taskfile run `generate:bindings` with `-clean=true -ts -i ./...`.
-
-## Project-layout choices (deviations from the stock Wails template)
-
-The stock `wails3 init` template puts `main.go` at the module root and builds
-the root package. We keep the Wails entry under **`cmd/app`** (per the target
-tree in `AGENTS.md`), which required three small, deliberate adjustments:
-
-1. **Asset embedding lives in the `frontend` package** (`frontend/embed.go`),
-   not in `main`. `go:embed` cannot reference parent directories, so the embed
-   must sit at/above `frontend/dist`; `cmd/app` imports `frontend.Assets`. The
-   Wails asset server locates `index.html` inside the FS automatically, so the
-   embed prefix needs no stripping.
-2. **The build tasks target `./cmd/app`.** The generated `go build` commands in
-   `build/{darwin,linux,windows}/Taskfile.yml` and `build/Taskfile.yml` had
-   `./cmd/app` appended to their `-o` output.
-3. **Binding generation scans the whole module** (`./...`) instead of just the
-   root, so services are found wherever they live.
-
-The mobile (iOS/Android) scaffolding from the template was removed: the product
-is desktop-only (macOS first, then Windows/Linux).
-
-## Toolchain & build
-
-- **Go 1.26**, **Node 22+**, **Wails CLI pinned** to `v3.0.0-alpha2.117`
-  (`go install github.com/wailsapp/wails/v3/cmd/wails3@<version>`). The version
-  is pinned in the CI workflow and must be bumped deliberately after reading the
-  changelog — Wails v3 is alpha and its tooling moves (see `AGENTS.md`, Risk 1).
-- **Task runner:** the project uses [Task](https://taskfile.dev) via the CLI's
-  embedded runner (`wails3 task <name>`). Common commands:
-  - `wails3 task build` — generate bindings, build the frontend, compile the app
-    into `bin/reliure`.
-  - `wails3 task package` — build and produce a `.app` bundle.
-  - `wails3 task dev` — hot-reloading dev loop (Vite dev server + Go rebuilds).
-  - `go test ./internal/...` — the framework-agnostic unit tests.
-- **SQLite driver:** `modernc.org/sqlite` — pure Go, no cgo, so cross-compilation
-  stays trivial. (Note: the Wails webview layer itself does use cgo on desktop.)
-
-## CI
-
-`.github/workflows/ci.yml` runs on macOS (`macos-14`): it runs the core tests
-with `-race`, vets, installs the pinned Wails CLI, runs `wails3 doctor`, builds
-the app and uploads the binary. Windows and Linux jobs wait until we can test
-those webviews (`AGENTS.md`, Session 9).
-
-## Testing strategy
-
-- `internal/core` is covered by table-ish unit tests against an in-memory
-  SQLite database (`Open(":memory:")`): migrations, CRUD, cascade deletes,
-  get-or-create de-duplication, ordering, pagination, FTS search (including
-  accent-insensitivity and index re-sync on update), and real file-backed
-  persistence across reopen.
-- Later sessions add a corpus of real (and deliberately broken) EPUBs for the
-  parser — the single most valuable test investment of the project.
+`./build.sh [mac] [linux] [windows]` produit dans `dist/` un `.dmg`, un `.tar.gz`, un `.zip` et `SHA256SUMS` (macOS : `cargo-packager` ; Linux et Windows : `cargo-zigbuild`, avec un correctif du moteur de rendu Direct3D dans `vendor/`). `./release.sh` publie sur GitHub avec `gh`. Il n'y a pas d'intégration continue : on construit en local. Détails dans [docs/port/26-packaging.md](docs/port/26-packaging.md).

@@ -1,179 +1,194 @@
-<h1>
-  <img src="frontend/public/reliure-logo.png" alt="" width="96" height="96" align="center">
-  Reliure
-</h1>
+<p align="center">
+  <img src="crates/app/assets/icon/icon.png" alt="Reliure icon" width="112">
+</p>
 
-Reliure is a desktop ebook library manager built for readers who use
-KOReader and want a fast, clean way to organise, enrich and send books to their
-device.
+<h1 align="center">Reliure</h1>
 
-It focuses on the everyday workflow around a personal library: importing books,
-fixing metadata, browsing covers, and moving files to the reader with the right
-folder structure. It also tracks what is already on the reader, what you are
-reading, and turns KOReader's reading data (progress, highlights, ratings and
-statistics) into something you can actually browse.
+<p align="center">
+  <b>Your ebook library, and your e-reader.</b><br>
+  A free desktop app to organise EPUB and PDF books and send them to KOReader.
+</p>
 
-I need it for my personal use, and my LLM friend is kind enough to help me build it,
-but I thought maybe others would be interested.
+<p align="center">
+  <a href="https://github.com/agrison/reliure/releases/latest">Download</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-## Downloads
+Reliure is a desktop ebook library manager for readers who use [KOReader](https://koreader.rocks). Import your
+books, fix their metadata, browse the covers, and send them to your e-reader over WiFi, in the folder
+structure you want. It also keeps track of what is on the reader and what you are reading, and turns
+KOReader's reading data (progress, highlights, ratings, statistics) into something you can browse.
 
-Prebuilt releases are available from the
-[GitHub Releases page](https://github.com/agrison/reliure/releases).
+Everything stays in a local SQLite database on your computer. No account, no cloud, no telemetry. Reliure only
+goes online when you ask it to: looking up metadata, discovering public domain books.
 
-- [macOS](https://github.com/agrison/reliure/releases/latest/download/reliure-macos-arm64.zip)
-- [Windows](https://github.com/agrison/reliure/releases/latest/download/reliure-windows-amd64.zip)
-- [Linux amd64](https://github.com/agrison/reliure/releases/latest/download/reliure-linux-amd64.zip)
+Built in Rust with [GPUI](https://www.gpui.rs) (through [GPUI Kit](https://gpui-kit.com)). Interface in English,
+French, German, Spanish and Italian.
+
+Reliure is developed with the help of [Claude](https://claude.com/claude-code), Anthropic's AI assistant.
 
 ## Screenshots
 
-| Feature | Screenshot |
-| --- | --- |
-| Library | <img src="screenshots/home.png" alt="Currently reading" width="520"> |
-| Library (as list) | <img src="screenshots/home_list.png" alt="Currently reading" width="520"> |
-| Currently reading | <img src="screenshots/currently_reading.png" alt="Currently reading" width="520"> |
-| Dashboard | <img src="screenshots/dashboard.png" alt="Dashboard" width="520"> |
-| Reading statistics (from KOReader) | <img src="screenshots/stats.png" alt="Reading statistics" width="520"> |
-| KOReader currently reading sync | <img src="screenshots/currently_reading_koreader.png" alt="KOReader currently reading sync" width="520"> |
-| KOReader reading details | <img src="screenshots/currently_reading_koreader_details.png" alt="KOReader reading details" width="520"> |
-| Discover | <img src="screenshots/discover.png" alt="Discover" width="520"> |
-| Dynamic shelves | <img src="screenshots/dynamic_shelf.png" alt="Dynamic shelves" width="520"> |
-| Full-text search | <img src="screenshots/fulltext.png" alt="Full-text search" width="520"> |
-| Full-text search results | <img src="screenshots/fulltext2.png" alt="Full-text search results" width="520"> |
-| Full-text search in dark mode | <img src="screenshots/fulltext_dark.png" alt="Full-text search in dark mode" width="520"> |
-| Internationalized interface | <img src="screenshots/ui_another_language.png" alt="Internationalized interface" width="520"> |
+<p align="center">
+  <img src="screenshots/library-grid.png" alt="The library as a cover grid, with reading progress, ratings and an on-reader badge" width="860">
+</p>
 
-## Library And Organisation
+<table>
+  <tr>
+    <td width="50%"><img src="screenshots/library-by-author.png" alt="Cover grid sorted by author, with the authors in the sidebar"></td>
+    <td width="50%"><img src="screenshots/fulltext-search.png" alt="Full-text search inside the books, with the places where the phrase appears"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Browse by author, series or tag; sort either way</sub></td>
+    <td align="center"><sub>Full-text search inside the books</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="screenshots/dashboard-overview.png" alt="Dashboard: reading status, ratings, recent additions"></td>
+    <td width="50%"><img src="screenshots/dashboard-reading.png" alt="Dashboard: KOReader reading statistics by weekday, hour and day"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Dashboard: your collection at a glance</sub></td>
+    <td align="center"><sub>KOReader's reading statistics</sub></td>
+  </tr>
+</table>
 
-- Builds a local ebook library from files or folders.
-- Imports books by copying them into a managed library, or by referencing files
-  where they already are.
-- Automatically imports new books dropped into a **watched folder**.
-- Extracts metadata, authors, series, tags, language, identifiers and covers,
-  with deduplication (same file, or same title/author across formats).
-- Shows the library as a cover grid, list, author view, series view or tag view.
-- **Dynamic shelves**: rule-based collections that populate themselves (by tag,
-  language, series, reading status, presence on the reader…).
-- **Reading-status filters** in the sidebar: In progress, Finished, Abandoned.
-- **Annotations view** that groups every highlight and note by book.
-- Lets you edit metadata book by book or quickly in a spreadsheet-like table,
-  including batch edits.
-- Generates and regenerates cover thumbnails.
+## Features
 
-## Reading Tracking And Ratings
+- **Library**: import files or folders, by copying them into a managed library or by referencing them where
+  they are. Metadata, authors, series, tags, language, identifiers and covers are extracted; duplicates are
+  detected (same file, or same title and author across formats). Cover grid, list, authors, series and tags.
+- **Watched folder**: books dropped into a folder are imported automatically.
+- **Editing**: book by book, in a spreadsheet-like table, or in batches. Optionally written back into the EPUB
+  so KOReader shows it too.
+- **Dynamic shelves**: rule-based collections that fill themselves (tag, language, series, reading status,
+  presence on the reader…).
+- **Reading tracking**: unread, reading, finished or abandoned; progress by percentage or page; 1 to 5 stars.
+  Syncing from KOReader only moves progress forward and never overwrites a rating or status you set by hand.
+- **Annotations**: every highlight and note, grouped by book.
+- **Search**: instant search across titles, authors, series and tags, and optional full-text search inside the
+  books, with the places where the phrase appears.
+- **Dashboard**: counts, size on disk, reading status, formats, languages, top authors, additions per month, and
+  KOReader's statistics: reading time by weekday and hour, a calendar heatmap, most-read books, a month-by-month
+  timeline.
+- **Send to KOReader**: wirelessly through the Calibre protocol, to the folder you define with a path template
+  (or a per-book override). A `.reliure` inventory on the reader tells which books are already there, even after
+  it disconnects.
+- **OPDS catalogue**: the library served on your network for pull-based downloads: add its address as a catalogue in KOReader.
+- **Online metadata**: Google Books, OpenLibrary and the BnF catalogue, editions side by side, a per-field merge,
+  cover replacement.
+- **Discover**: public domain books from [Project Gutenberg](https://www.gutenberg.org/) and
+  [Standard Ebooks](https://standardebooks.org/), imported in one click.
+- **Themes**: light, dark, system, and three more (Premium, Ocean, Sand).
 
-- Mark books as **reading, finished, abandoned or unread**, entirely inside
-  Reliure — no reader required.
-- Set progress by **percentage or page**, and rate books from **1 to 5 stars**.
-- Progress bars, "read" and "on reader" chips appear right on the grid and list.
-- When you sync from KOReader, progress only ever moves **forward**, and a rating
-  or status you set by hand is never overwritten by the device.
+Supported formats: EPUB (EPUB 2 and 3, `.kepub`, `.epub.images` and the like) and PDF, with an extensible format
+system.
 
-## Reading Statistics (from KOReader)
+## Install
 
-When enabled, Reliure reads KOReader's statistics database and turns it into a
-dashboard:
+Download the package for your system from the [latest release](https://github.com/agrison/reliure/releases/latest).
 
-- Total reading time, days read, pages read and your best day.
-- Reading time **by weekday** and **by hour of the day**.
-- A **calendar heatmap** of daily activity — click any day to see the books read
-  that day and for how long.
-- Your **most-read books**, and a **month-by-month timeline** (pick the year,
-  expand a month to see the time spent on each book).
-- Fetched over WiFi through the Calibre connection (no cable), **automatically
-  when the reader connects**, and cached so it stays visible offline.
+| System | File | |
+|---|---|---|
+| **macOS** 13+ (Apple Silicon) | `Reliure-X.Y.Z-macos-arm64.dmg` | Open the `.dmg` and drag Reliure to Applications. |
+| **Linux** x86_64 (glibc 2.31+: Ubuntu 20.04, Debian 11, Fedora 32 and later) | `Reliure-X.Y.Z-linux-x86_64.tar.gz` | Extract and run `./reliure`. |
+| **Windows** 10 / 11 (x86_64) | `Reliure-X.Y.Z-windows-x86_64.zip` | Extract and run `reliure.exe`. |
 
-## Analytics Dashboard
+Checksums are in `SHA256SUMS` (`shasum -a 256 -c SHA256SUMS`).
 
-A dashboard summarises the whole library: counts of books, authors, series and
-tags, total size on disk, a reading-status breakdown, and distributions by
-format, language, top authors and additions per month.
+> [!NOTE]
+> The app is not signed with a paid developer certificate, so the system warns you the first time:
+> - **macOS**: right-click Reliure › **Open**, then **Open** again. On macOS 15+, if the button is missing:
+>   System Settings › Privacy & Security › **Open Anyway**. Allow access to the local network when asked: it
+>   is how Reliure reaches your e-reader.
+> - **Windows**: SmartScreen › **More info** › **Run anyway**.
 
-## KOReader Integration
+<details>
+<summary>Linux: desktop integration and requirements</summary>
 
-Reliure is designed to be a good companion app for KOReader.
+- To add Reliure to the application menu, copy `reliure` to `~/.local/bin/`, `reliure.desktop` to
+  `~/.local/share/applications/` and `reliure.png` to `~/.local/share/icons/hicolor/256x256/apps/`.
+- Requires the X11 libraries found on any Linux desktop (`libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`),
+  fontconfig and a Vulkan driver (Mesa).
 
-- Send selected books wirelessly through the **Calibre wireless protocol**, with
-  the exact destination folder you configure (a path template with variables, or
-  a per-book override).
-- Expose the library as an **OPDS catalog** for pull-based downloads.
-- Keep a `.reliure` inventory on the reader so the app knows which books are
-  already there — shown as an **on-reader chip** and a **library filter** (show
-  only books on / not on the reader) to make transfers easy. This presence stays
-  visible **even after the reader disconnects** (cached, refreshed on reconnect).
-- Sync **reading progress, annotations and star ratings** from KOReader, either
-  over WiFi (Reliure reads the `.sdr` sidecars directly through the Calibre
-  connection) or from a folder (a mounted device or a synced copy).
-- Optionally write edited metadata back into the EPUB so KOReader shows it too.
+</details>
 
-## Search
+### Where your data lives
 
-- Fast, instant search across titles, authors, series and tags.
-- Optional **full-text search inside book contents**: Reliure indexes the text of
-  your ebooks so you can find a book by a phrase it contains, with an occurrences
-  view showing where the phrase appears.
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/reliure/` |
+| Linux | `~/.config/reliure/` |
+| Windows | `%APPDATA%\reliure\` |
 
-## Metadata And Discovery
+The folder holds `library.db` (the database: books, settings, reading statistics), the cover cache, `logs/` and
+the caches of the Discover catalogues. The books themselves live in the library folder you choose in Settings.
+`RELIURE_CONFIG_DIR` points Reliure to another folder, handy to try it without touching your library.
 
-Reliure includes tools to improve and complete messy libraries:
+## Build from source
 
-- Online metadata lookup from **Google Books, OpenLibrary and the BnF** catalog.
-- Editions shown side by side, ranked by your preferred language, with a
-  **per-field merge** so you choose exactly what to keep or replace (including an
-  author-name flip and cover replacement from online results).
-- Discover and import public domain books from [Project Gutenberg](https://www.gutenberg.org/)
-  and [Standard Ebooks](https://standardebooks.org/) directly inside the app.
+Requirements:
 
-## Interface
+- **Rust through [rustup](https://rustup.rs)**. The version is pinned by `rust-toolchain.toml` (GPUI needs a
+  recent compiler); rustup installs it automatically.
+  > With Homebrew, put `/opt/homebrew/opt/rustup/bin` **before** `/opt/homebrew/bin` in your `PATH`, otherwise
+  > Homebrew's older Rust is used and the build fails.
+- **macOS**: the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not needed.
 
-- Light and dark themes that follow the OS or a manual choice.
-- Available in **English, French, German, Spanish and Italian**.
-
-## Supported Formats
-
-Reliure currently focuses on EPUB and PDF, with an extensible format system for
-future additions.
-
-Current support includes:
-
-- EPUB, EPUB 3 and common EPUB-derived extensions such as `.epub.images`,
-  `.epub.noimages`, `.epub3.images`, `.kepub` and `.kepub.epub`.
-- PDF metadata import.
-- Cover thumbnails from common image formats including JPEG, PNG, GIF and WebP.
-
-## Current State
-
-Reliure is actively developed and already covers the core library and KOReader
-workflow. It is not positioned as a Calibre clone; the goal is a lighter,
-modern desktop app with strong KOReader integration.
-
-Some areas are still evolving, especially packaging, cross-platform polish and
-future format support.
-
-## Built With
-
-Reliure is a desktop app with:
-
-- Go for the backend and library logic.
-- SQLite for local storage.
-- Svelte for the interface.
-- Wails v3 for the native desktop shell.
-
-Developer-focused documentation lives separately:
-
-- [ARCH.md](ARCH.md) for architecture.
-- [DB.md](DB.md) for the database model.
-
-## Building From Source
-
-On macOS, the app bundle can be built with:
-
-```bash
-env PATH=/Users/alex/go/bin:$PATH GOCACHE=/private/tmp/reliure-go-cache /Users/alex/go/bin/wails3 task package -f
+```sh
+git clone https://github.com/agrison/reliure.git
+cd reliure
+cargo run -p reliure --release
 ```
 
-The generated app is:
+The first build takes a few minutes (GPUI); later ones are fast.
 
-```text
-bin/reliure.app
+### Try it with a synthetic library
+
+```sh
+cargo run --release -p reliure-core --example make_library -- 10000 /tmp/reliure-demo
+RELIURE_CONFIG_DIR=/tmp/reliure-demo cargo run -p reliure --release
 ```
+
+(The example prints load, sort, filter and search timings on 10 000 fabricated books.)
+
+### Development
+
+```sh
+cargo test --workspace                               # all tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+```
+
+| Crate | Role |
+|---|---|
+| `crates/core` (`reliure-core`) | Everything but the UI: database, formats, import, KOReader, OPDS, Calibre protocol, search, metadata |
+| `crates/app` (`reliure`) | The GPUI desktop application |
+
+`vendor/gpui_renderer_d3d11` is a patched third-party crate, wired in through `[patch.crates-io]`, that lets the
+Windows package be built from a Mac; `RELIURE_PATCH.md` explains the change.
+
+### Packages
+
+`./build.sh` makes the macOS, Linux and Windows packages from a Mac, in `dist/` (`./build.sh linux windows` for
+some only, `--skip-checks` to skip fmt, clippy and tests). Prerequisites:
+
+```sh
+brew install rustup zig mingw-w64
+cargo install cargo-zigbuild cargo-packager cargo-about --locked
+```
+
+`./release.sh --dry-run` shows what would be published on GitHub; without `--dry-run` it asks for confirmation.
+
+## Name
+
+*La reliure* is the French word for bookbinding: the craft of making a pile of pages into a book.
+
+## License
+
+Reliure is released under the [MIT License](LICENSE). The patched copy in `vendor/` keeps its original license
+(Apache-2.0).
+
+The packages also ship `THIRD-PARTY-LICENSES.txt`: the licenses of the components built into the app (Rust
+crates, Lucide icons), generated by `packaging/third-party-licenses.sh` with
+[cargo-about](https://github.com/EmbarkStudios/cargo-about).

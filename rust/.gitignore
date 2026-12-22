@@ -1,8 +1,0 @@
-target/
-dist/
-*.db
-*.db-wal
-*.db-shm
-.DS_Store
-**/*.rs.bk
-*.pdb
