@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keys added to the Info.plist that cargo-packager writes (info-plist-path). -->
+<plist version="1.0">
+<dict>
+  <!-- macOS asks the user before an application talks to devices of the local network: the
+       e-reader (Calibre wireless protocol) and the OPDS catalogue it announces. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Reliure talks to your e-reader on the local network to send it books, and announces its OPDS catalogue there.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_opds._tcp</string>
+  </array>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>

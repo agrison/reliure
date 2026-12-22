@@ -1,0 +1,12 @@
+[2026-12-21T17:34:44Z INFO  reliure::logging] Reliure 0.1.0 starting
+[2026-12-21T17:34:44Z WARN  gpui::text_system] failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: no font found
+[2026-12-21T17:34:44Z INFO  gpui_platform_macos::system_notifications] system notifications disabled: not running from an app bundle
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0001_init.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0002_remote_path_override.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0003_reading.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0004_reading_pages.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0005_smart_shelves.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0006_content_fts.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0007_content_fragments.sql
+[2026-12-21T17:34:44Z INFO  reliure_core::db] applied migration 0008_reading_rating.sql
+[2026-12-21T17:34:44Z INFO  reliure] main window opened
