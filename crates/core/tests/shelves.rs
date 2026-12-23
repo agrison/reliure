@@ -21,7 +21,7 @@ fn now() -> Timestamp {
 }
 
 #[test]
-fn existing_shelves_match_the_go_reference() {
+fn existing_shelves_match_their_rules() {
     let db = common::db();
     let dune = common::add(
         &db,

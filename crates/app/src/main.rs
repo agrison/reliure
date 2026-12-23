@@ -14,6 +14,7 @@ mod book_detail;
 mod cards;
 mod cover_cache;
 mod dashboard_page;
+mod desktop;
 mod discover_page;
 mod i18n;
 mod indexing;
@@ -28,6 +29,7 @@ mod shelf_page;
 mod shell;
 mod startup_error;
 mod themes;
+mod viewer;
 mod watch;
 
 use gpui_kit::component::TitleBar;
@@ -54,20 +56,45 @@ actions!(
 
 fn main() {
     logging::init();
+    let launch = match desktop::parse_arguments(std::env::args().skip(1)) {
+        Ok(launch) => launch,
+        Err(message) => {
+            eprintln!("reliure: {message}");
+            eprintln!("{}", desktop::USAGE);
+            std::process::exit(2);
+        }
+    };
+    // One Reliure per library: a second launch hands its files to the first and ends.
+    let mut listener = None;
+    if let desktop::Launch::Library { import } = &launch {
+        match desktop::instance::claim(import) {
+            desktop::instance::Claim::First(first) => listener = Some(first),
+            desktop::instance::Claim::Handed => return,
+            desktop::instance::Claim::Alone => {}
+        }
+    }
 
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
+            viewer::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
-            // The app ends with its last window, like the Go version.
+            // The app ends with its last window.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
             })
             .detach();
+            let pending = match launch {
+                desktop::Launch::Viewer(path) => {
+                    open_viewer_alone(&path, cx);
+                    return;
+                }
+                desktop::Launch::Library { import } => import,
+            };
             match app_state::open() {
                 Ok((db, settings)) => {
                     // Language and theme first: the window opens with the right ones.
@@ -75,6 +102,7 @@ fn main() {
                         Ok(events) => {
                             set_app_menus(cx);
                             open_main_window(events, cx);
+                            desktop::start(listener, pending, cx);
                         }
                         Err(error) => {
                             log::error!("cannot load the library: {error:#}");
@@ -91,6 +119,21 @@ fn main() {
                 }
             }
         });
+}
+
+/// The viewer without the library window: the app ends when it is closed.
+fn open_viewer_alone(path: &std::path::Path, cx: &mut App) {
+    let opened = app_state::open().and_then(|(db, settings)| {
+        app_state::init_viewer(db, settings, cx);
+        viewer::open_file(path, cx)
+    });
+    if let Err(error) = opened {
+        log::error!("cannot open the viewer: {error:#}");
+        if cx.try_global::<app_state::AppData>().is_none() {
+            themes::apply(themes::ThemePreference::System, cx);
+        }
+        open_startup_error_window(format!("{error:#}"), cx);
+    }
 }
 
 fn window_options(cx: &App) -> WindowOptions {

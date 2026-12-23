@@ -2,6 +2,7 @@
 //! belong to a later fiche are drawn disabled (`// port: fiche NN`).
 
 mod sections;
+mod storage;
 mod themes;
 
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ pub struct SettingsPage {
     covers: Entity<CoverCache>,
     config_dir: PathBuf,
     generating: bool,
+    storage: storage::Storage,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,6 +135,7 @@ impl SettingsPage {
             covers,
             config_dir,
             generating: false,
+            storage: storage::Storage::default(),
             _subscriptions: subscriptions,
         };
         page.update_preview(cx);

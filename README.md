@@ -66,6 +66,18 @@ Reliure is developed with the help of [Claude](https://claude.com/claude-code), 
 - **Reading tracking**: unread, reading, finished or abandoned; progress by percentage or page; 1 to 5 stars.
   Syncing from KOReader only moves progress forward and never overwrites a rating or status you set by hand.
 - **Annotations**: every highlight and note, grouped by book.
+- **Files where you want them**: copy books into a managed folder, leave them where they are, or store them
+  inside the database for a library in one file (and put them back on disk at any time). Moved your books to
+  another disk? Point a book at its new place, or let Reliure find every moved file in a folder.
+- **Built-in reader**: read an EPUB inside Reliure, in pages (one or two side by side) or as one scroll; table
+  of contents, links and notes, bookmarks, search in the book, reading settings (font, size, spacing, width,
+  page colours following the theme or paper / sepia / night), and it reopens where you left off. Highlights and
+  notes made in KOReader show in the pages and in their own list. Double-click a book to read it. It never changes
+  the progress KOReader reports. `reliure viewer <file.epub>` opens only the reader on any EPUB, without the
+  library window (a book of the library reopens where you left it).
+- **From the file manager**: right-click an EPUB or a PDF, then "Add to Reliure" or "Read in Reliure" (Finder
+  services on macOS, the Explorer's menu on Windows, "Open With" on Linux), named in the system's language.
+  `reliure add <file>…` does the same from a terminal; a Reliure already open gets the files.
 - **Search**: instant search across titles, authors, series and tags, and optional full-text search inside the
   books, with the places where the phrase appears.
 - **Dashboard**: counts, size on disk, reading status, formats, languages, top authors, additions per month, and

@@ -82,7 +82,7 @@ pub fn entity(name: &str) -> Option<char> {
     }
 }
 
-/// `path.Clean` of Go: no empty, `.` or `..` parts, a leading `/` kept.
+/// Cleans a path: no empty, `.` or `..` parts, a leading `/` kept.
 pub fn clean_path(path: &str) -> String {
     let rooted = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();

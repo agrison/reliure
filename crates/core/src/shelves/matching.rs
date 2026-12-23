@@ -109,7 +109,7 @@ impl PreparedRule {
             _ => Operator::Unknown,
         };
         let value = lowercase(rule.value.trim()).into_owned();
-        // The Go comparison subtracts calendar days in UTC, keeping the time of day.
+        // Subtracts calendar days in UTC, keeping the time of day.
         let cutoff = if field == "added_within_days" {
             value
                 .parse::<i64>()
@@ -187,7 +187,7 @@ fn lowercase(value: &str) -> Cow<'_, str> {
         }
         return Cow::Borrowed(value);
     }
-    // Go maps each Unicode character to a single lowercase character.
+    // Each Unicode character maps to a single lowercase character.
     Cow::Owned(
         value
             .chars()

@@ -1,5 +1,4 @@
-//! Port of `library_service_test.go` and `reading_service_test.go`, plus the risky cases of
-//! moving and removing files.
+//! Library and reading services, plus the risky cases of moving and removing files.
 
 mod common;
 

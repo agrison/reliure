@@ -37,6 +37,22 @@ pub struct BookFile {
     pub added_at: Timestamp,
 }
 
+/// Start of `BookFile::path` for a file stored in the database (`file_data`), not on disk:
+/// `reliure-db:<short hash>/<file name>`.
+pub const EMBEDDED_PREFIX: &str = "reliure-db:";
+
+impl BookFile {
+    /// The file is stored in the database rather than on disk.
+    pub fn is_embedded(&self) -> bool {
+        self.path.starts_with(EMBEDDED_PREFIX)
+    }
+
+    /// The file name, for a file on disk as for a stored one.
+    pub fn file_name(&self) -> &str {
+        self.path.rsplit(['/', '\\']).next().unwrap_or(&self.path)
+    }
+}
+
 /// An author linked to a book with a role and a display position.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contribution {

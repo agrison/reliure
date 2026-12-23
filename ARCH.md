@@ -1,6 +1,6 @@
 # Architecture
 
-Reliure est une application de bureau (Rust + GPUI, via `gpui-kit`) qui gère une bibliothèque d'EPUB et de PDF et l'envoie vers une liseuse KOReader. Ce document décrit ce qui existe ; l'historique des décisions est dans [RUST.md](RUST.md) et [docs/port/](docs/port/), le schéma de la base dans [DB.md](DB.md). L'ancienne version Go + Wails est dans `go_old/` (son ARCH.md aussi).
+Reliure est une application de bureau (Rust + GPUI, via `gpui-kit`) qui gère une bibliothèque d'EPUB et de PDF et l'envoie vers une liseuse KOReader. Ce document décrit ce qui existe ; l'historique des décisions est dans [RUST.md](RUST.md) et [docs/port/](docs/port/), le schéma de la base dans [DB.md](DB.md).
 
 ## Principes
 
@@ -38,8 +38,9 @@ Une seule boucle à retenir : **une écriture passe par la base, puis on recharg
 | `snapshot` | `Library` : tout ce que l'interface affiche, chargé en une fois (voir plus bas) |
 | `reading`, `shelves` | Progression, notes, annotations ; étagères intelligentes (règles évaluées en mémoire) |
 | `formats` | EPUB (lecture et réécriture de l'OPF), PDF (métadonnées, couverture), vignettes |
-| `library` | Import (copie ou référence), organisation des dossiers, couvertures, chemin distant (gabarit) |
-| `catalog` | Opérations qui changent les livres : édition, lot, édition rapide, suppression, métadonnées en ligne |
+| `library` | Import (copie, référence ou dans la base), organisation des dossiers, couvertures, chemin distant (gabarit) |
+| `embedded` | Livres stockés dans la base (`file_data`) : stocker, remettre sur le disque, `local_path` (copie extraite au besoin pour ce qui lit le fichier : liseuse, envoi, OPDS, couverture, plein texte, écriture des métadonnées) |
+| `catalog` | Opérations qui changent les livres : édition, lot, édition rapide, suppression, métadonnées en ligne, nouvel emplacement d'un fichier déplacé (`relocate`, `find_moved`) |
 | `content` | Extraction du texte, index FTS5 du contenu, recherche dans les livres |
 | `opds` | Serveur de catalogue OPDS (`tiny_http`) |
 | `calibre` | Protocole « smart device » de Calibre : découverte UDP, session TCP, `SEND_BOOK`, lecture de fichiers |
@@ -48,6 +49,7 @@ Une seule boucle à retenir : **une écriture passe par la base, puis on recharg
 | `dashboard` | Agrégats du tableau de bord |
 | `metadata`, `discover` | Google Books, Open Library, BnF ; catalogues Gutenberg et Standard Ebooks |
 | `watch_folder` | Dossier surveillé |
+| `viewer` | Liseuse intégrée : ouvrir un EPUB pour le lire (`Book` : spine, table des matières, ressources gardées dans l'archive), XHTML → blocs à plat (`document`), sous-ensemble CSS de l'éditeur (`style`), recherche dans le livre (`search`), position et signets (`position`), annotations KOReader retrouvées par leur texte (`annotations`) |
 
 Les modules d'un même dossier (`catalog/`, `calibre/`…) se découpent par sujet, pas par couche. Les tests d'intégration sont dans `crates/core/tests/` avec des EPUB et PDF fabriqués : jamais de vrais livres.
 
@@ -57,11 +59,13 @@ Les modules d'un même dossier (`catalog/`, `calibre/`…) se découpent par suj
 |---|---|
 | `main.rs`, `startup_error.rs`, `logging.rs` | Démarrage, fenêtre, erreur affichée si la base ne s'ouvre pas |
 | `app_state.rs` | Global `AppData` (voir plus bas), évènements, notifications |
+| `desktop/` | Reliure dans le système : ligne de commande (`add`, `viewer`), une seule instance par bibliothèque (port local tiré du dossier de configuration + secret, `instance.rs`), entrées « Ajouter à Reliure » / « Lire dans Reliure » : services du Finder (`macos.rs`, `packaging/macos/Info.plist` et `*.lproj`), verbes de l'Explorateur dans `HKCU` (`windows.rs`), fichiers `.desktop` « Ouvrir avec » (`linux.rs`) |
 | `shell.rs`, `shell/` | Fenêtre principale : barre latérale, barre d'outils, grille, liste, groupes, import, actions par lot |
 | `nav.rs` | Routes, filtres, lignes de la barre latérale, tris : pure logique, testée |
 | `book_detail/`, `quick_edit/`, `settings_page/`, `dashboard_page/`, `discover_page/`, `shelf_page/`, `annotations_page.rs` | Les pages |
 | `cards.rs`, `cover_cache.rs` | Cartes de livres ; cache LRU de couvertures décodées |
 | `reader.rs`, `koreader.rs`, `opds.rs`, `watch.rs`, `indexing.rs` | Câblage des services du cœur à l'interface (liseuse, synchro, OPDS, dossier surveillé, indexation) |
+| `viewer/` | Fenêtre de lecture (une par livre) : mesure des blocs et découpe en pages (`page`, `paginate`, pur et testé ; `layout` décide quand mesurer), texte des lignes pour les passages et les lecteurs d'écran (`spoken`), dessin et barre (`render`), panneau de gauche (`side` : table des matières, signets, recherche, annotations), surlignages KOReader (`annotations`), réglages « Aa » (`settings_panel`), reprise (`resume`) |
 | `i18n.rs`, `themes.rs`, `assets.rs` | Traductions (`locales/app.yml`, 5 langues), thèmes de couleurs, icônes et images embarquées |
 
 Les couleurs viennent toujours du thème (`cx.theme()`), les textes de `tr()` / `tr_args()`. Un test vérifie que chaque clé utilisée existe dans les cinq langues.
@@ -138,11 +142,14 @@ Liseuse (KOReader)                  Reliure
 - La lecture est à sens unique : Reliure lit les fichiers `.sdr` (Lua analysé comme données, jamais exécuté) et fusionne la progression, la note et les annotations vers la base ; elle n'écrit jamais l'état de lecture dans KOReader.
 - À la connexion, si les options sont cochées, la synchro de lecture et la récupération des statistiques partent seules.
 
+### Liseuse intégrée
+`viewer::open` ouvre une fenêtre par livre (la deuxième demande ramène la première au premier plan). En arrière-plan : `Book::open`, puis `Book::load` du chapitre noté dans `viewer_position` (XHTML analysé en blocs, styles de l'éditeur appliqués, images lues dans l'archive avec leurs dimensions). Sur le fil de l'interface : chaque bloc est mesuré avec `shape_text` de GPUI à la largeur de colonne, `paginate` coupe en pages entre deux lignes, une page dessine des tranches de blocs (boîte rognée, bloc décalé). Mesure et dessin partagent la même description du bloc (`Spec`), donc la hauteur mesurée est la hauteur dessinée. Nouvelle découpe quand la taille de fenêtre, le style ou le chapitre change, en gardant le (bloc, ligne) du haut de page. Un chapitre de plus de 100 Ko de texte : seules les pages autour de la place lue sont mesurées sur le moment, le reste en arrière-plan. Les réglages de lecture sont dans `Settings::viewer` (une clé de la table `setting`) ; la position et les signets dans `viewer_position` et `viewer_bookmark`. La liseuse ne touche jamais `reading_state` (KOReader). Le contenu d'un EPUB est traité comme non fiable : chemins gardés dans l'archive, lectures bornées, liens externes ouverts seulement après confirmation, pas de script ni de réseau. Plan et journal : `VIEWER.md`.
+
 ## Tests et vérifications
 
 - `cargo test --workspace` : tests unitaires dans les modules, tests d'intégration du cœur avec des bases en mémoire et des fichiers fabriqués ; serveurs OPDS et Calibre testés sur des sockets locaux.
 - `cargo clippy --workspace --all-targets -- -D warnings` et `cargo fmt --all` doivent passer.
-- Les essais à l'écran se font sur un dossier jetable (`RELIURE_CONFIG_DIR`), jamais sur la vraie bibliothèque. Variables de développement : `RELIURE_START_PAGE`, `RELIURE_OPEN_BOOK`, `RELIURE_IMPORT`, `RELIURE_START_VIEW`. L'exemple `make_library` fabrique une bibliothèque synthétique.
+- Les essais à l'écran se font sur un dossier jetable (`RELIURE_CONFIG_DIR`), jamais sur la vraie bibliothèque. Variables de développement : `RELIURE_START_PAGE`, `RELIURE_OPEN_BOOK`, `RELIURE_IMPORT`, `RELIURE_START_VIEW`. `RELIURE_EPUB_CORPUS=<dossier>` fait tourner le test ignoré `a_real_corpus_opens_and_reads` (liseuse) sur un corpus choisi par l'utilisateur. L'exemple `make_library` fabrique une bibliothèque synthétique.
 
 ## Construire et distribuer
 

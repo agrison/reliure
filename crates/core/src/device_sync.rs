@@ -1,13 +1,14 @@
 //! Send the requested books, then commit the successful transfers to the reader's inventory.
 
 use std::io::Write as _;
-use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 
 use crate::calibre::Session;
+use crate::db::Db;
 use crate::device::{Entry, INVENTORY_FILENAME, Store};
+use crate::embedded;
 use crate::library::remote_path;
 use crate::models::{Book, BookFile};
 use crate::snapshot::Library;
@@ -30,6 +31,7 @@ pub struct SendResult {
 
 pub fn send_books(
     session: &Session,
+    db: &Db,
     store: &Store,
     library: &Library,
     template: &str,
@@ -54,7 +56,7 @@ pub fn send_books(
         });
         let sent = book
             .context("book no longer exists")
-            .and_then(|book| send_one(session, book, template, index + 1, total));
+            .and_then(|book| send_one(session, db, book, template, index + 1, total));
         match sent {
             Ok(entry) => entries.push(entry),
             Err(error) => {
@@ -77,6 +79,7 @@ pub fn send_books(
 
 fn send_one(
     session: &Session,
+    db: &Db,
     book: &Book,
     template: &str,
     index: usize,
@@ -86,7 +89,7 @@ fn send_one(
     let format = file.format.to_ascii_lowercase();
     let path = remote_lpath(template, book, &format)?;
     let (remote_path, size) =
-        session.send_book_receipt(book, Path::new(&file.path), &path, index, total)?;
+        session.send_book_receipt(book, &embedded::local_path(db, file)?, &path, index, total)?;
     let size = i64::try_from(size)?;
     Ok(Entry {
         book_id: book.id,

@@ -186,7 +186,7 @@ fn write_to_files(ctx: &Catalog, book_id: i64) {
     if !ctx.settings.write_metadata_to_file {
         return;
     }
-    match load(ctx, book_id).and_then(|book| write_file_metadata(&book)) {
+    match load(ctx, book_id).and_then(|book| write_file_metadata(&ctx.db, &book)) {
         Ok(()) => {}
         Err(error) => log::warn!("cannot write the metadata into the files: {error:#}"),
     }
@@ -200,6 +200,16 @@ pub fn remove_book(ctx: &Catalog, id: i64) -> Result<RemoveResult> {
     let library_dir = ctx.settings.library_dir.as_str();
     let mut result = RemoveResult::default();
     for file in &book.files {
+        // A file stored in the database would be lost with the book: a copy, under its own
+        // name, goes to the trash instead.
+        if file.is_embedded() {
+            let copy = crate::embedded::local_path(&ctx.db, file)?;
+            let named = copy.with_file_name(file.file_name());
+            std::fs::rename(&copy, &named)?;
+            (ctx.trash)(&named).with_context(|| format!("moving {named:?} to the trash"))?;
+            result.trashed += 1;
+            continue;
+        }
         let path = Path::new(&file.path);
         if !files::is_managed(&file.path, library_dir) {
             result.kept += 1;
@@ -301,7 +311,7 @@ pub fn regenerate_covers(
     let mut result = CoverResult::default();
     for (done, book) in missing.iter().enumerate() {
         result.scanned += 1;
-        match library::generate_cover(&ctx.covers_dir, DEFAULT_THUMBNAIL_MAX, book) {
+        match library::generate_cover(&ctx.db, &ctx.covers_dir, DEFAULT_THUMBNAIL_MAX, book) {
             Ok(Some(name)) => {
                 if ctx
                     .db

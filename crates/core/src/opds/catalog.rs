@@ -33,7 +33,7 @@ impl Group {
     }
 
     fn groups(self, conn: &Connection) -> Result<Vec<(i64, String, i64)>> {
-        // OPDS preserves the Go catalog's order and relation counts.
+        // Same order and relation counts as the library.
         let query = match self {
             Self::Author => {
                 "SELECT a.id, a.name, COUNT(ba.book_id)

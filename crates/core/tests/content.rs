@@ -1,5 +1,4 @@
-//! Port of `content_repo_test.go` and `extract_test.go`, plus accents, emoji, deleted books and
-//! the indexer.
+//! Full-text content: extraction and storage, accents, emoji, deleted books and the indexer.
 
 mod common;
 

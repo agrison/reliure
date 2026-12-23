@@ -1,6 +1,6 @@
 //! Colour themes (`themes/reliure.json`, gpui-component theme format). A theme lists only the
 //! colours it changes; the others come from gpui-component's default theme of the same mode.
-//! The palette comes from `frontend/public/style.css` (see docs/port/01-bootstrap.md).
+//! See docs/port/01-bootstrap.md.
 //!
 //! "Premium" (dark: gold and silver), "Océan" (dark blue) and "Sable" (warm light) come from
 //! Paraige. A colour theme is light or dark only: it replaces that side of the pair.

@@ -2,11 +2,14 @@
 //! reads the book from the shared `Library` each time a new version is published and never
 //! computes anything while drawing.
 
+mod files;
 mod form;
 mod online;
 mod render;
 mod sections;
 mod view;
+
+pub use view::human_size;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -38,12 +41,19 @@ pub fn open(
     let search_book = Rc::new(search_book);
     let page =
         cx.new(|cx| BookDetailPage::new(book_id, covers, config_dir, search_book, window, cx));
+    let focus = page.read(cx).focus.clone();
     window.open_sheet(cx, move |sheet, _, _| {
         sheet
             .size(px(PANEL_WIDTH))
             .resizable(false)
+            // No veil over the library: another click on a book shows that book, a double
+            // click opens it in the reader, and the window can still be dragged.
+            .overlay(false)
             .child(page.clone())
     });
+    // The sheet focuses its own frame, which has no accessible role: move the
+    // focus onto the panel so assistive technology announces the book panel.
+    window.focus(&focus, cx);
 }
 
 pub struct BookDetailPage {

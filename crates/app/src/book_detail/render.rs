@@ -3,7 +3,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, Textarea};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
     v_flex,
@@ -14,7 +13,7 @@ use gpui_kit::*;
 use super::BookDetailPage;
 use super::view::{AuthorView, DetailView};
 use crate::cover_cache::cover_element;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 
 const COVER_WIDTH: f32 = 190.;
 
@@ -26,6 +25,7 @@ impl Render for BookDetailPage {
         let theme = cx.theme().clone();
         v_flex()
             .id("book-detail")
+            .role(Role::Region)
             .size_full()
             .overflow_y_scroll()
             .track_focus(&self.focus)
@@ -37,17 +37,6 @@ impl Render for BookDetailPage {
                 panel.child(self.discard_banner(cx))
             })
             .child(self.hero(view, cx))
-            .child(
-                div().flex().justify_center().child(
-                    Button::new("online")
-                        .small()
-                        .icon(Icon::new(IconName::Globe))
-                        .label(tr("detail.onlineMetadata"))
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            window.push_notification(Notification::info(tr("page.comingSoon")), cx)
-                        })),
-                ),
-            )
             .child(match &self.form {
                 Some(_) => self.form_fields(cx),
                 None => self.summary(view, cx),
@@ -87,6 +76,12 @@ fn labeled(label: SharedString, field: impl IntoElement, cx: &App) -> Div {
 }
 
 impl BookDetailPage {
+    fn has_epub(&self, cx: &App) -> bool {
+        crate::app_state::library(cx)
+            .book(self.book_id)
+            .is_some_and(|book| crate::viewer::epub_file(book).is_some())
+    }
+
     /// Icon buttons with a tooltip: the panel is narrow, labels were cut.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let editing = self.form.is_some();
@@ -108,6 +103,23 @@ impl BookDetailPage {
                     )
                 },
             )
+            .when(!editing && self.has_epub(cx), |header| {
+                header.child(
+                    Button::new("read")
+                        .small()
+                        .icon(Icon::new(IconName::BookOpen))
+                        .tooltip(match crate::viewer::resume_percent(self.book_id, cx) {
+                            Some(percent) => tr_args(
+                                "detail.resume",
+                                &[("percent", &format!("{}", (percent * 100.).round() as u32))],
+                            ),
+                            None => tr("detail.read"),
+                        })
+                        .on_click(
+                            cx.listener(|this, _, _, cx| crate::viewer::open(this.book_id, cx)),
+                        ),
+                )
+            })
             .when(!editing, |header| {
                 header.child(
                     Button::new("online")

@@ -3,7 +3,7 @@
 //! once, and the result is kept in the library database (table `reading_stats`).
 //!
 //! All the bucketing is done by SQLite in the computer's local time zone, so "read on Mondays"
-//! means the user's own Mondays. The JSON field names are those of the Go version.
+//! means the user's own Mondays.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;

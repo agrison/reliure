@@ -1,5 +1,5 @@
 //! Translations. Texts live in `locales/app.yml`, one entry per key with the five languages
-//! side by side. Keys and `{param}` placeholders are those of the Svelte dictionaries.
+//! side by side. Placeholders are written `{param}`.
 
 use gpui_kit::SharedString;
 
@@ -27,6 +27,12 @@ pub fn tr(key: &str) -> SharedString {
 /// with [`plural`].
 pub fn tr_args(key: &str, args: &[(&str, &str)]) -> SharedString {
     SharedString::from(substitute(&rust_i18n::t!(key), args))
+}
+
+/// `key` in a given language, whatever the interface's (texts handed to the system).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn tr_in(key: &str, language: &str) -> String {
+    rust_i18n::t!(key, locale = language).into_owned()
 }
 
 /// The value of `{s}`: nothing for 1, "s" otherwise.

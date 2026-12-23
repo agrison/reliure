@@ -7,6 +7,7 @@ mod files;
 mod online;
 mod quick_edit;
 mod reading;
+mod relocate;
 mod trash;
 
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ pub use quick_edit::{
     split_list as split_quick_list,
 };
 pub use reading::{ReadingInput, set_rating, set_reading_state};
+pub use relocate::{Found, Relocated, apply_moved, find_moved, missing, relocate};
 pub use trash::move_to_trash;
 
 /// What the operations need: the database, the settings at the time of the call, and where

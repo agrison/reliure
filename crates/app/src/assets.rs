@@ -23,7 +23,10 @@ gpui_kit::assets::icon_assets!(
         ArrowLeftRight,
         Download,
         Settings,
-        Pencil
+        Pencil,
+        Bookmark,
+        BookmarkCheck,
+        Highlighter
     ]
 );
 

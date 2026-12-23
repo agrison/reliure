@@ -159,7 +159,9 @@ impl Shell {
                     .border_color(accent.opacity(0.45))
             })
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| this.open_book(id, window, cx)))
+            .on_click(
+                cx.listener(move |this, event, window, cx| this.click_book(id, event, window, cx)),
+            )
             .child(self.cover(card, width, selected, cx))
             .child(
                 v_flex()
@@ -349,7 +351,9 @@ impl Shell {
                 row.hover(|style| style.bg(theme.list_hover))
             })
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| this.open_book(id, window, cx)))
+            .on_click(
+                cx.listener(move |this, event, window, cx| this.click_book(id, event, window, cx)),
+            )
             .child(self.select_circle(id, selected, cx).flex_none())
             .child(
                 div()

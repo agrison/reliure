@@ -1,4 +1,4 @@
-//! Port of `epub_test.go`, plus the damaged files the Go version did not test.
+//! Reading EPUB metadata and covers, including damaged files.
 
 mod common;
 
@@ -293,8 +293,7 @@ fn no_opf_at_all_gives_the_file_name() {
     assert!(md.degraded.unwrap().contains("no OPF"));
 }
 
-/// The Go version dropped everything on a broken OPF; here what was read before the damage
-/// is kept and the book says it is degraded.
+/// On a broken OPF, what was read before the damage is kept and the book says it is degraded.
 #[test]
 fn a_broken_opf_keeps_what_was_read() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,7 +1,7 @@
 # Port de Reliure en Rust + GPUI Kit
 
 Point d'entrée du port. **Toute session commence ici**, que ce soit avec Claude, GPT ou un modèle plus petit.
-Les fiches détaillées sont dans [`docs/port/`](docs/port/) ; le programme est à la racine du dépôt ; l'ancien programme Go (Wails + Svelte) est dans `go_old/`, conservé comme référence.
+Les fiches détaillées sont dans [`docs/port/`](docs/port/) ; le programme est à la racine du dépôt . L'ancien programme Go (Wails + Svelte) a été supprimé du dépôt ; il reste dans l'historique git (commit `2b03068` et avant).
 
 ## 1. Objectif
 
@@ -10,7 +10,7 @@ Réécrire Reliure (Go + Wails v3 + Svelte) en une application native **Rust + G
 - **Mêmes fonctionnalités** qu'aujourd'hui, ni plus ni moins (§4). Le code Go est la spécification.
 - **Mêmes données** : la version Rust ouvre la base, les couvertures et les inventaires existants ; les réglages de `settings.json` sont importés une fois. **Décision (2026-12-21) : tous les réglages vivent dans la base** (table `setting`, migration 0009), aucun fichier JSON accessoire. Conséquence : une base passée par la version Rust n'est plus ouvrable par le Go (schéma plus récent).
 - **Rapide** (budgets dans [00-architecture](docs/port/00-architecture.md) §9) et **lisible** : du « Rust à la Go ».
-- Fait : `rust/` est remonté à la racine et le Go est dans `go_old/` (fiche 27).
+- Fait : `rust/` est remonté à la racine ; `go_old/` supprimé le 2026-12-23 (fiche 27).
 
 ## 2. Décisions
 
@@ -146,6 +146,8 @@ Chaque méthode appelée par l'UI Go, et la fiche qui la porte. À cocher au fil
 | 26 | [Paquets macOS, Windows, Linux](docs/port/26-packaging.md) | M | 25 | 🟨 | 2026-12-22 |
 | 27 | [Bascule : `rust/` à la racine, fin du Go](docs/port/27-switchover.md) | M | 26 | 🟨 | 2026-12-22 |
 | 28 | [Thèmes de couleurs supplémentaires (comme Paraige)](docs/port/28-themes.md) | S | 01, 14 | ✅ | 2026-12-22 |
+| 29 | [Changer l'emplacement d'un fichier](docs/port/29-relocate.md) | S | 11, 12, 14 | 🟨 | 2026-12-23 |
+| 30 | [Livres stockés dans la base](docs/port/30-embedded.md) | L | 09, 11, 29 | 🟨 | 2026-12-23 |
 
 Les fiches 07, 08 et 18 n'ont pas besoin de l'UI : elles conviennent bien à un petit modèle ou à une fin de quota.
 
@@ -161,12 +163,29 @@ Une entrée par session, la plus récente en haut.
 - Prochaine étape :
 ```
 
+### 2026-12-23 — Menus du gestionnaire de fichiers et instance unique — Claude (Opus 5.5)
+- Demandé par l'utilisateur : « Ajouter à Reliure » et « Lire dans Reliure » depuis le Finder, traduits, et sur Windows / Linux si possible. Module `crates/app/src/desktop/`.
+- Ligne de commande : `reliure add <fichier>…` (en plus de `viewer`). Une seule Reliure par bibliothèque : la première prend un port local tiré du dossier de configuration (une bibliothèque jetable a le sien) et écrit un secret `instance-secret` (0600) ; un lancement suivant lui passe ses fichiers (ou la fait passer devant) puis s'arrête. Le port pris par un autre programme : on continue seul. Nouveaux `AppEvent` : `ImportFiles`, `ReadFile`, `Activate`.
+- macOS : `NSServices` dans `packaging/macos/Info.plist`, noms dans `packaging/macos/<langue>.lproj/ServicesMenu.strings` (copiés dans le paquet par `build.sh` ; un test vérifie qu'ils disent ce que dit `app.yml`), fournisseur Objective-C dans `desktop/macos.rs` (objc2, déjà utilisé par GPUI). Windows : verbes dans `HKCU\Software\Classes\SystemFileAssociations\.epub|.pdf\shell` (crate `windows-registry`, déjà dans le Cargo.lock), réécrits à chaque démarrage dans la langue de l'interface. Linux : `reliure-add.desktop` et `reliure-read.desktop` dans `~/.local/share/applications`, noms dans les 5 langues.
+- Vérifié : tests (argument, passage à l'instance avec le bon secret seulement, ports, traductions). Sur une bibliothèque jetable : `reliure add` avec Reliure ouvert rend la main en 0,01 s et le livre est importé ; à froid, Reliure s'ouvre et importe ; `reliure` relancé passe la première devant.
+- Non vérifié : les services du Finder (il faut le paquet installé, qui ouvrirait la vraie bibliothèque), le menu de l'Explorateur et « Ouvrir avec » sous Linux (pas de machine). Si « Lire dans Reliure » lance Reliure à froid, la fenêtre de la bibliothèque s'ouvre aussi.
+
+### 2026-12-23 — Fiches 29 et 30 : emplacement des fichiers, livres dans la base (🟨) — Claude (Opus 5.5)
+- Demandées par l'utilisateur. Fait ce que disent les deux fiches.
+- 29 : `catalog::relocate` (même format, chemin libre, empreinte relue, `changed` si le contenu diffère), `missing`, `find_moved` (même nom et taille, l'empreinte départage, rien d'écrit) et `apply_moved` (une transaction). Fiche du livre : carte de fichier dans `book_detail/files.rs` (sortie de `sections.rs`), bordure et message rouges si introuvable, « Changer l'emplacement… ». Réglages, Bibliothèque : carte « Emplacement des fichiers » (`settings_page/storage.rs`), « Retrouver des fichiers déplacés… ». `books::file`, `file_at`, `update_file`.
+- 30 : migration `0013_file_data.sql`, module `embedded` (BLOB brut, lecture et écriture par morceaux de 1 Mo avec `blob_open`, fonctionnalité `blob` de rusqlite ; chemin `reliure-db:<id>/<nom>` ; `local_path` avec cache `<config>/cache/embedded/<id>-<empreinte>.<format>` vidé au démarrage ; `embed`, `extract`, `store_back`, `embed_all`, `extract_all` + `VACUUM`). Branché partout où le fichier est lu : liseuse (copie résolue en arrière-plan), envoi KOReader (`send_books` prend la base), OPDS, couverture, plein texte, écriture des métadonnées (écrite dans la copie puis remise dans la base), dossier surveillé. Supprimer un livre stocké envoie une copie (sous son nom) à la corbeille, comme les autres. Mode d'import `Embed` (« Dans la base ») : l'original de l'utilisateur n'est jamais supprimé, même s'il est dans le dossier de la bibliothèque. Fiche du livre : « Stocker dans la base » / « Remettre sur le disque » ; Réglages : troisième mode, « Tout stocker dans la base » / « Tout remettre sur le disque » avec progression, nombre et taille des livres stockés.
+- Tests : `tests/relocate.rs` (3), `tests/embedded.rs` (6 : aller-retour de 3,5 Mo à l'identique, dossiers vides retirés, copie réutilisée, fichier de l'utilisateur gardé, métadonnées dans un fichier stocké, corbeille et cascade, import en mode base, tout stocker / tout remettre). Les tests ont trouvé un vrai défaut, corrigé : la copie extraite était reconnue à son numéro et sa taille seulement (une copie périmée pouvait resservir) ; elle porte maintenant l'empreinte, et s'écrit par un fichier temporaire à elle. fmt, clippy, 362 tests OK.
+- Écarts : base64 écarté (un tiers plus gros, sans intérêt dans SQLite). Le mode « Dans la base » garde le dossier de la bibliothèque, qui sert à « Remettre sur le disque ». « Découvrir » importe toujours en mode copie (inchangé).
+- Non vérifié à l'écran : toute l'interface des deux fiches (l'utilisateur se servait de la machine). À regarder : carte de fichier (introuvable, boutons), sélecteurs de fichier et de dossier, carte des Réglages et sa progression, mode d'import, un livre stocké ouvert dans la liseuse et envoyé à KOReader.
+- Prochaine étape : vérification à l'écran ; copier une bibliothèque `library.db` en mode WAL demande de fermer Reliure avant (à dire dans l'aide si l'utilisateur veut).
+
 ### 2026-12-22 — Fiche 27 : bascule à la racine (🟨) — Claude (Sonnet 5.5)
 - Sur demande explicite de l'utilisateur (« déplace le Go dans `go_old`, mets le Rust à la racine ») : tout le contenu de `rust/` est maintenant à la racine ; le Go (`cmd/`, `internal/`, `frontend/`, `go.mod`, `go.sum`, `Taskfile.yml`, `build-all.sh`, `build/`, `bin/`, `.task`, ainsi que l'ancien `README.md`, `ARCH.md`, `AGENTS.md` et `.gitignore`) est dans `go_old/`, **rien n'est supprimé**. `.gitignore` : celui du Rust + les règles Go préfixées par `go_old/`. Liens `rust/docs/port/…` → `docs/port/…` dans `RUST.md`, les fiches, `build.sh`, `release.sh`, `Cargo.toml`.
 - Laissés en place : `DB.md` (le schéma n'a pas changé), `screenshots/` (à refaire), fichiers personnels (`app`, `out*.md`, `rewrite*.py`, `test.py`, `run.sh`, PDF, `__pycache__`).
 - `ARCH.md` réécrit pour le Rust (l'ancien est dans `go_old/ARCH.md`) : principes, les deux crates module par module, `Library` / `AppData`, fichiers sur disque, flux (import, édition, OPDS, Calibre sans fil), tests, construction.
 - Captures d'écran ajoutées dans `screenshots/` (library-grid, library-by-author, fulltext-search, dashboard-overview, dashboard-reading) et incluses dans `README.md` ; la mention « annoncé par Bonjour » est retirée du README (aucune annonce mDNS dans le code Rust).
 - Reste à faire : (captures faites) d'écran, vérification en clone neuf (`cargo test --workspace`, `./build.sh`), commentaires du code qui citent des fichiers Go, suppression finale de `go_old/` quand l'utilisateur le décidera.
+- 2026-12-23, sur demande de l'utilisateur : `go_old/` supprimé (il reste dans l'historique git), règles `go_old/` retirées de `.gitignore` et de `AGENTS.md` ; anciennes captures de la version Go retirées de `screenshots/` (seules restent celles du README) ; commentaires et noms de tests qui citaient le Go, Svelte ou des fichiers `*_test.go` réécrits pour dire la contrainte elle-même (clé des annotations qui ne doit pas changer, inventaire sur la liseuse…). Reste : vérification en clone neuf.
 
 ### 2026-12-22 — Fiche livre : fenêtre déplaçable et boutons en icônes — Claude (Sonnet 5.5)
 - Bug : avec la fiche d'un livre ouverte (panneau de droite, `open_sheet`), impossible de déplacer la fenêtre. Cause : le voile du panneau couvre la barre de titre, et sa zone de déplacement (`WindowControlArea::Drag`) ne fait rien sous macOS (l'application gère elle-même le déplacement : `app_owns_titlebar_drag`). Correctif dans `shell.rs` (`sheet_drag_strip`) : écouteur souris de toute la fenêtre qui appelle `start_window_move` quand on glisse la bande de 34 px alors qu'un panneau est ouvert. Vérifié à l'écran : la fenêtre suit un glisser de (−300, −150) avec le panneau ouvert. Un simple clic sur la bande ferme toujours le panneau (comportement du voile).

@@ -138,7 +138,7 @@ fn request(server: &OpdsServer, method: &str, path: &str, headers: &str) -> Repl
 }
 
 #[test]
-fn navigation_and_open_search_match_the_go_catalog() {
+fn navigation_and_open_search_are_served() {
     let fixture = Fixture::new();
     let server = fixture.listen(0);
     let root = request(&server, "GET", "/", "");

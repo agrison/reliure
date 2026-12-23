@@ -195,19 +195,24 @@ impl Catalog {
 
     fn download(&self, request: &Request, book: i64, file: i64) -> Result<ResponseBox> {
         let record = self.db.read(|conn| {
-            Ok(conn
+            let title: Option<String> = conn
                 .query_row(
-                    "SELECT b.title, f.path FROM file f JOIN book b ON b.id = f.book_id
+                    "SELECT b.title FROM file f JOIN book b ON b.id = f.book_id
                  WHERE b.id = ?1 AND f.id = ?2 AND f.format = 'epub' COLLATE NOCASE",
                     (book, file),
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                    |row| row.get(0),
                 )
-                .optional()?)
+                .optional()?;
+            Ok(match title {
+                Some(title) => crate::books::file(conn, file)?.map(|f| (title, f)),
+                None => None,
+            })
         })?;
-        let Some((title, path)) = record else {
+        let Some((title, file)) = record else {
             return Ok(not_found());
         };
-        serve_file(Path::new(&path), feed::EPUB, Some(&title), request)
+        let path = crate::embedded::local_path(&self.db, &file)?;
+        serve_file(&path, feed::EPUB, Some(&title), request)
     }
 
     fn cover(&self, request: &Request, name: &str) -> Result<ResponseBox> {

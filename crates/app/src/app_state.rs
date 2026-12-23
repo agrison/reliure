@@ -45,6 +45,13 @@ pub enum AppEvent {
         job: u64,
         progress: reliure_core::device_sync::SendProgress,
     },
+    /// Files to import, from another launch or the file manager's menu.
+    ImportFiles(Vec<std::path::PathBuf>),
+    /// A file to read in the viewer, from the file manager's menu.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ReadFile(std::path::PathBuf),
+    /// Another launch of Reliure: come to the front.
+    Activate,
     /// The import ended (or was cancelled). `first_error` is the message of the first failure.
     ImportDone {
         summary: reliure_core::library::Summary,
@@ -77,6 +84,8 @@ impl Global for AppData {}
 pub fn open() -> Result<(Db, Settings)> {
     use anyhow::Context as _;
     let db = Db::open(&reliure_core::paths::db_path()?).context("cannot open the library")?;
+    // Copies of the books stored in the database, made when needed: none is kept between runs.
+    reliure_core::embedded::clear_cache(&db);
     let library_dir = reliure_core::paths::default_library_dir()?;
     let settings = Settings::load(
         &db,
@@ -90,9 +99,30 @@ pub fn open() -> Result<(Db, Settings)> {
 /// settings. Returns the receiver of the event channel, to read once (in the main window).
 pub fn init(db: Db, settings: Settings, cx: &mut App) -> Result<async_channel::Receiver<AppEvent>> {
     crate::indexing::init(cx);
+    let library = load_library(&db, None)?;
+    let receiver = install(db, settings, library, cx);
+    crate::opds::init(cx);
+    crate::koreader::init(cx);
+    crate::reader::init(cx);
+    crate::watch::init(cx);
+    Ok(receiver)
+}
+
+/// Only what a viewer opened alone needs (`reliure viewer <file>`): the database and the
+/// settings. No library is loaded, and no server, device or watched folder is started.
+pub fn init_viewer(db: Db, settings: Settings, cx: &mut App) {
+    install(db, settings, Library::default(), cx);
+}
+
+/// Applies the language and theme of the settings and installs the global state.
+fn install(
+    db: Db,
+    settings: Settings,
+    library: Library,
+    cx: &mut App,
+) -> async_channel::Receiver<AppEvent> {
     i18n::set_language(&settings.language);
     themes::apply(themes::ThemePreference::from_code(&settings.theme), cx);
-    let library = load_library(&db, None)?;
     let (events, receiver) = async_channel::unbounded();
     cx.set_global(AppData {
         db: Arc::new(db),
@@ -103,11 +133,7 @@ pub fn init(db: Db, settings: Settings, cx: &mut App) -> Result<async_channel::R
         notices: Vec::new(),
         events,
     });
-    crate::opds::init(cx);
-    crate::koreader::init(cx);
-    crate::reader::init(cx);
-    crate::watch::init(cx);
-    Ok(receiver)
+    receiver
 }
 
 pub fn settings(cx: &App) -> &Settings {

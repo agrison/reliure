@@ -52,6 +52,10 @@ pub struct Package {
     subjects: Vec<String>,
     metas: Vec<Meta>,
     items: Vec<Item>,
+    /// `<spine>` children in reading order: (manifest id, linear).
+    spine: Vec<(String, bool)>,
+    /// The `toc` attribute of `<spine>`: manifest id of the EPUB 2 NCX.
+    spine_toc: String,
     /// What went wrong while reading, if anything.
     pub damage: Option<String>,
 }
@@ -116,6 +120,13 @@ pub fn parse(xml: &str) -> Package {
             Event::Start(e) => {
                 saw_root = true;
                 stack.push(local(&e));
+                if stack.len() == 2 && stack[1] == "spine" {
+                    package.spine_toc = attribute(&e, "toc");
+                }
+                if stack.len() == 3 && stack[1] == "spine" && stack[2] == "itemref" {
+                    let linear = !attribute(&e, "linear").trim().eq_ignore_ascii_case("no");
+                    package.spine.push((attribute(&e, "idref"), linear));
+                }
                 // A child of <metadata> or of <manifest>.
                 if stack.len() == 3 && matches!(stack[1].as_str(), "metadata" | "manifest") {
                     let element = Element {
@@ -327,7 +338,71 @@ impl Package {
     }
 }
 
+/// A document of the reading order, as the OPF gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpineItem {
+    /// Relative to the OPF, as written in the manifest.
+    pub href: String,
+    pub linear: bool,
+}
+
+impl Package {
+    /// The reading order: the spine, or when it is empty or names nothing known, every
+    /// (X)HTML document of the manifest in manifest order.
+    pub fn reading_order(&self) -> Vec<SpineItem> {
+        let by_id: HashMap<&str, &Item> = self.items.iter().map(|i| (i.id.as_str(), i)).collect();
+        let spine: Vec<SpineItem> = self
+            .spine
+            .iter()
+            .filter_map(|(id, linear)| {
+                by_id.get(id.as_str()).map(|item| SpineItem {
+                    href: item.href.clone(),
+                    linear: *linear,
+                })
+            })
+            .collect();
+        if !spine.is_empty() {
+            return spine;
+        }
+        self.items
+            .iter()
+            .filter(|item| item.is_document())
+            .map(|item| SpineItem {
+                href: item.href.clone(),
+                linear: true,
+            })
+            .collect()
+    }
+
+    /// The EPUB 3 navigation document (`properties="nav"`), relative to the OPF.
+    pub fn nav_href(&self) -> Option<String> {
+        self.items
+            .iter()
+            .find(|item| item.properties.split_whitespace().any(|p| p == "nav"))
+            .map(|item| item.href.clone())
+    }
+
+    /// The EPUB 2 NCX: the one `<spine toc>` names, else any item of the NCX media type.
+    pub fn ncx_href(&self) -> Option<String> {
+        self.items
+            .iter()
+            .find(|item| !self.spine_toc.is_empty() && item.id == self.spine_toc)
+            .or_else(|| {
+                self.items.iter().find(|item| {
+                    item.media_type
+                        .eq_ignore_ascii_case("application/x-dtbncx+xml")
+                })
+            })
+            .map(|item| item.href.clone())
+    }
+}
+
 impl Item {
+    fn is_document(&self) -> bool {
+        let media = self.media_type.to_lowercase();
+        media == "application/xhtml+xml" || media == "text/html"
+    }
+
     fn is_image(&self) -> bool {
         if self.media_type.to_lowercase().starts_with("image/") {
             return true;

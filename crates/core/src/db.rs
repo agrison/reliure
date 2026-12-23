@@ -1,8 +1,6 @@
 //! The SQLite database: one connection behind a mutex, and the embedded migrations.
 //!
-//! The SQL files 0001 to 0008 are the very ones of the Go version (`migrations/*.sql`) and the applied
-//! versions are recorded the same way (`schema_version`, one row per version), so both
-//! programs can open the same `library.db`.
+//! The applied versions are recorded in `schema_version`, one row per version.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -62,9 +60,24 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0010_reading_stats.sql",
         include_str!("../migrations/0010_reading_stats.sql"),
     ),
+    (
+        11,
+        "0011_viewer_position.sql",
+        include_str!("../migrations/0011_viewer_position.sql"),
+    ),
+    (
+        12,
+        "0012_viewer_bookmark.sql",
+        include_str!("../migrations/0012_viewer_bookmark.sql"),
+    ),
+    (
+        13,
+        "0013_file_data.sql",
+        include_str!("../migrations/0013_file_data.sql"),
+    ),
 ];
 
-/// Same settings as the Go version: referential integrity, a patient writer, WAL.
+/// Referential integrity, a patient writer, WAL.
 const PRAGMAS: &str =
     "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;";
 

@@ -124,8 +124,7 @@ pub fn initials(name: &str) -> String {
         .collect()
 }
 
-/// A hue from the title, so a missing cover keeps the same color as in the Svelte version
-/// (which hashes UTF-16 units).
+/// A hue from the title, so a missing cover always gets the same color (hashes UTF-16 units).
 pub fn cover_hue(title: &str) -> u32 {
     title
         .encode_utf16()
@@ -161,7 +160,7 @@ mod tests {
 
     #[test]
     fn hues_match_the_svelte_version() {
-        // Computed with the Svelte function (`charCodeAt`) in Node.
+        // Computed with `charCodeAt` in Node.
         for (title, hue) in [
             ("Dune", 96),
             ("Éclat", 21),

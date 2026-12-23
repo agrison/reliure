@@ -1,4 +1,4 @@
-//! Port of `thumbnail_test.go`, plus transparency and hostile images.
+//! Thumbnails, plus transparency and hostile images.
 
 use std::io::Cursor;
 

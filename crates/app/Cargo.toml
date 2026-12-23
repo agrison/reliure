@@ -21,6 +21,16 @@ anyhow = { workspace = true }
 jiff = { workspace = true }
 async-channel = { workspace = true }
 
+# The Finder's services (desktop/macos.rs), through the Objective-C bindings GPUI already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSPasteboard", "NSPasteboardItem"] }
+
+# The Explorer's menu entries (desktop/windows.rs).
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"
+
 [build-dependencies]
 # The Windows icon of reliure.exe (build.rs); the same version as GPUI's.
 embed-resource = "3"
@@ -42,3 +52,6 @@ out-dir = "../../target/release/bundle"
 minimum-system-version = "13.0"
 # NSLocalNetworkUsageDescription (e-reader on the local network) and the Bonjour service.
 info-plist-path = "../../packaging/macos/Info.plist"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,4 +1,4 @@
-//! Port of `write_test.go`, plus what the rewrite must keep intact.
+//! Writing metadata into an EPUB, and what the rewrite must keep intact.
 
 mod common;
 

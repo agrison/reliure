@@ -1,4 +1,4 @@
-//! Reliure's version 1 reader inventory, shared with the Go application.
+//! Reliure's version 1 reader inventory, written on the reader.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -44,7 +44,7 @@ pub struct Inventory {
 }
 
 fn entries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Entry>, D::Error> {
-    // Older Go inventories can write a nil slice as null.
+    // Older inventories can hold null instead of an empty list.
     Ok(Option::<Vec<Entry>>::deserialize(deserializer)?.unwrap_or_default())
 }
 

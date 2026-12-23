@@ -1,4 +1,4 @@
-//! Port of `pdf_test.go` and `cover_test.go`, plus damaged files.
+//! PDF metadata and covers, plus damaged files.
 
 use std::path::{Path, PathBuf};
 

@@ -37,7 +37,12 @@ impl Render for SettingsPage {
 }
 
 /// A card: title, description, then its controls.
-fn card(cx: &App, title: &str, description: &str, content: Vec<AnyElement>) -> AnyElement {
+pub(super) fn card(
+    cx: &App,
+    title: &str,
+    description: &str,
+    content: Vec<AnyElement>,
+) -> AnyElement {
     let theme = cx.theme();
     v_flex()
         .gap_3()
@@ -56,7 +61,7 @@ fn card(cx: &App, title: &str, description: &str, content: Vec<AnyElement>) -> A
         .into_any_element()
 }
 
-fn hint(cx: &App, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn hint(cx: &App, text: impl Into<SharedString>) -> AnyElement {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
@@ -462,9 +467,15 @@ impl SettingsPage {
                     ImportMode::Reference,
                     cx,
                 ))
+                .child(mode_button(
+                    "mode-embed",
+                    "settings.import.embed",
+                    ImportMode::Embed,
+                    cx,
+                ))
                 .into_any_element(),
         ];
-        if copy {
+        if copy || settings.import_mode == ImportMode::Embed {
             import.push(
                 h_flex()
                     .gap_3()
@@ -484,7 +495,14 @@ impl SettingsPage {
                     )
                     .into_any_element(),
             );
-            import.push(hint(cx, tr("settings.import.noMove")));
+            import.push(hint(
+                cx,
+                tr(if copy {
+                    "settings.import.noMove"
+                } else {
+                    "settings.import.embedHint"
+                }),
+            ));
         } else {
             import.push(hint(cx, tr("settings.import.referenceHint")));
         }
@@ -525,6 +543,7 @@ impl SettingsPage {
 
         let content = self.content_controls(&settings, cx);
         let watch = self.watch_controls(&settings, cx);
+        let storage = self.storage_card(cx);
         vec![
             card(
                 cx,
@@ -532,6 +551,7 @@ impl SettingsPage {
                 "settings.import.description",
                 import,
             ),
+            storage,
             card(
                 cx,
                 "settings.watch.title",

@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 use super::BookDetailPage;
 use super::render::section_title;
-use super::view::{DetailView, FileView};
+use super::view::DetailView;
 use crate::i18n::{plural, tr, tr_args};
 
 /// What the × of a sort row does.
@@ -320,59 +320,6 @@ impl BookDetailPage {
             .gap_2()
             .child(section_title(tr("detail.files"), cx))
             .children(view.files.iter().map(|file| self.file_card(file, cx)))
-    }
-
-    fn file_card(&self, file: &FileView, cx: &App) -> Div {
-        let theme = cx.theme();
-        v_flex()
-            .gap_1()
-            .p_2()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.secondary)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .px_2()
-                            .rounded(px(4.))
-                            .bg(theme.primary)
-                            .text_color(theme.primary_foreground)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .child(file.format.to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .child(file.path.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(file.size.clone()),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .when(!file.added.is_empty(), |row| {
-                        row.child(format!("{} {}", tr("detail.added"), file.added))
-                    })
-                    .when(!file.sha.is_empty(), |row| {
-                        row.child(format!("SHA-256 {}", file.sha))
-                    }),
-            )
     }
 
     pub(super) fn remove_section(&self, view: &DetailView, cx: &mut Context<Self>) -> Div {

@@ -1,4 +1,4 @@
-//! Port of `core_test.go` and `sort_test.go` (writing, relations, deletion).
+//! Books: writing, relations, sort keys, deletion.
 
 mod common;
 

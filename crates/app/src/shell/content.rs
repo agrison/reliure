@@ -259,9 +259,29 @@ impl Shell {
                             .text_color(theme.muted_foreground)
                             .child(tr_args("content.page", &[("page", &hit.page.to_string())])),
                     )
-                    .child(div().flex_1().text_sm().child(
-                        StyledText::new(hit.excerpt.text.clone()).with_highlights(highlights),
-                    )),
+                    .child(
+                        div()
+                            .id(("hit-text", row_index))
+                            .flex_1()
+                            .text_sm()
+                            .child(
+                                StyledText::new(hit.excerpt.text.clone())
+                                    .with_highlights(highlights),
+                            )
+                            // An EPUB opens in the viewer at this passage.
+                            .when_some(passage(hit, cx), |text, (word, excerpt)| {
+                                text.cursor_pointer()
+                                    .hover(|d| d.text_color(theme.foreground))
+                                    .on_click(move |_, _, cx| {
+                                        crate::viewer::open_at_passage(
+                                            id,
+                                            word.clone(),
+                                            excerpt.clone(),
+                                            cx,
+                                        )
+                                    })
+                            }),
+                    ),
             )
             .when(last && hit.more > 0, |row| {
                 row.child(
@@ -323,3 +343,12 @@ impl Shell {
 }
 
 use super::Route;
+
+/// The word to search and the excerpt, when the book of a hit can be read in the viewer.
+fn passage(hit: &Hit, cx: &App) -> Option<(String, String)> {
+    let library = app_state::library(cx);
+    crate::viewer::epub_file(library.book(hit.book_id)?)?;
+    let range = hit.excerpt.highlights.first()?;
+    let word = hit.excerpt.text.get(range.clone())?.to_string();
+    Some((word, hit.excerpt.text.clone()))
+}

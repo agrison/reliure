@@ -1,8 +1,8 @@
 //! EPUB: `META-INF/container.xml` → OPF package → Dublin Core, Calibre and EPUB 3 metadata,
 //! cover image, and rewriting of the OPF. Nothing here panics or gives up on a damaged file.
 
-mod opf;
-mod text;
+pub(crate) mod opf;
+pub(crate) mod text;
 mod write;
 
 use std::fs::File;
@@ -116,6 +116,11 @@ impl Archive {
         Ok(self.zip.by_index_raw(index)?)
     }
 
+    /// The uncompressed size the archive announces (only an estimate: never trusted for reading).
+    pub(crate) fn announced_size(&mut self, index: usize) -> u64 {
+        self.zip.by_index_raw(index).map_or(0, |entry| entry.size())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.names.len()
     }
@@ -135,7 +140,7 @@ impl Archive {
     }
 
     /// The parsed OPF and its path.
-    fn package(&mut self) -> Result<(opf::Package, String)> {
+    pub(crate) fn package(&mut self) -> Result<(opf::Package, String)> {
         let opf_path = self
             .opf_path()
             .ok_or_else(|| anyhow!("no OPF package document found"))?;

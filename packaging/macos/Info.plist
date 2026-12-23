@@ -11,6 +11,33 @@
   <array>
     <string>_opds._tcp</string>
   </array>
+  <!-- The Finder's context menu: "Add to Reliure" (EPUB, PDF) and "Read in Reliure" (EPUB),
+       answered by crates/app/src/desktop/macos.rs. Names translated in
+       <language>.lproj/ServicesMenu.strings, copied into the bundle by build.sh. An empty
+       NSRequiredContext shows them without the user enabling them first. -->
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict><key>default</key><string>Add to Reliure</string></dict>
+      <key>NSMessage</key><string>addToReliure</string>
+      <key>NSPortName</key><string>Reliure</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key>
+      <array><string>org.idpf.epub-container</string><string>com.adobe.pdf</string></array>
+    </dict>
+    <dict>
+      <key>NSMenuItem</key>
+      <dict><key>default</key><string>Read in Reliure</string></dict>
+      <key>NSMessage</key><string>readInReliure</string>
+      <key>NSPortName</key><string>Reliure</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key>
+      <array><string>org.idpf.epub-container</string></array>
+    </dict>
+  </array>
+  <key>CFBundleLocalizations</key>
+  <array><string>fr</string><string>en</string><string>de</string><string>es</string><string>it</string></array>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

@@ -159,7 +159,7 @@ pub fn import_file(
     Ok(outcome)
 }
 
-/// The book has a file of that size that exists.
+/// The book has a file of that size that exists (on disk, or stored in the database).
 fn library_holds_a_copy(db: &Db, book_id: i64, size: u64) -> bool {
     db.read(|conn| books::load(conn, book_id))
         .ok()
@@ -167,7 +167,7 @@ fn library_holds_a_copy(db: &Db, book_id: i64, size: u64) -> bool {
         .is_some_and(|book| {
             book.files
                 .iter()
-                .any(|f| f.size as u64 == size && Path::new(&f.path).is_file())
+                .any(|f| f.size as u64 == size && (f.is_embedded() || Path::new(&f.path).is_file()))
         })
 }
 

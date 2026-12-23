@@ -62,7 +62,7 @@ pub fn upsert_state(conn: &Connection, state: &ReadingState) -> Result<()> {
     } else {
         state.synced_at
     };
-    // The Go version writes whole seconds: keep the same shape.
+    // Whole seconds, as in the rows already stored.
     let synced_at = Timestamp::from_second(synced_at.as_second())?.to_string();
     conn.execute(
         "INSERT INTO reading_state (book_id, percent, pages, status, device, last_read_at, rating, rating_manual, synced_at)
@@ -297,8 +297,8 @@ pub fn annotation_counts(conn: &Connection) -> Result<Vec<(i64, usize)>> {
     Ok(counts)
 }
 
-/// The first 16 bytes of the SHA-256 of text, note, chapter and date, as hex. Identical to the
-/// Go version: changing it would duplicate every annotation when alternating between them.
+/// The first 16 bytes of the SHA-256 of text, note, chapter and date, as hex. Never change it:
+/// the next sync would duplicate every annotation already stored.
 fn annotation_key(a: &Annotation) -> String {
     let mut hasher = Sha256::new();
     for (index, part) in [&a.text, &a.note, &a.chapter, &a.created_at]

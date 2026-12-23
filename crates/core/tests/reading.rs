@@ -1,4 +1,4 @@
-//! Port of `reading_test.go`.
+//! Reading state and annotations imported from KOReader.
 
 mod common;
 
@@ -44,7 +44,7 @@ fn upsert_overwrites_instead_of_duplicating() {
         .unwrap();
     assert_eq!(state_of(&db, id).percent, 0.8);
     assert_eq!(count(&db, "reading_state"), 1);
-    // `synced_at` is written in whole seconds, like the Go version.
+    // `synced_at` is written in whole seconds.
     let stored: String = db
         .read(|c| Ok(c.query_row("SELECT synced_at FROM reading_state", [], |r| r.get(0))?))
         .unwrap();
@@ -277,10 +277,10 @@ fn replacing_annotations_is_idempotent() {
     assert_eq!(counts, [(id, 1)]);
 }
 
-/// The dedup key must stay the one the Go version computes: the first 16 bytes of
+/// The dedup key must never change (rows already stored use it): the first 16 bytes of
 /// SHA-256("text\0note\0chapter\0date"), as hex. Value computed with `shasum -a 256`.
 #[test]
-fn the_annotation_key_matches_the_go_version() {
+fn the_annotation_key_never_changes() {
     let db = db();
     let id = book(&db);
     let annotation = Annotation {

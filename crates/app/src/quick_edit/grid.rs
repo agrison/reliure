@@ -33,6 +33,7 @@ impl Render for QuickEditPage {
             .child(rows);
         v_flex()
             .id("quick-edit")
+            .role(Role::Table)
             .size_full()
             .track_focus(&self.focus)
             .key_context("QuickEdit")

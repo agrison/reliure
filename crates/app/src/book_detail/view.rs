@@ -22,7 +22,12 @@ pub struct AuthorView {
 }
 
 pub struct FileView {
+    pub id: i64,
     pub format: String,
+    /// Not where the library says (moved, or its disk is not connected).
+    pub missing: bool,
+    /// Stored in the database (`path` is then only its name).
+    pub embedded: bool,
     pub path: String,
     pub size: String,
     pub added: String,
@@ -133,15 +138,22 @@ fn count_files(book: &Book, library_dir: &str) -> (usize, usize) {
     let managed = book
         .files
         .iter()
-        .filter(|f| is_managed(&f.path, library_dir))
+        .filter(|f| f.is_embedded() || is_managed(&f.path, library_dir))
         .count();
     (managed, book.files.len() - managed)
 }
 
 fn file_view(file: &BookFile, language: &str) -> FileView {
     FileView {
+        id: file.id,
         format: file.format.clone(),
-        path: file.path.clone(),
+        missing: !reliure_core::catalog::missing([file]).is_empty(),
+        embedded: file.is_embedded(),
+        path: if file.is_embedded() {
+            file.file_name().to_string()
+        } else {
+            file.path.clone()
+        },
         size: human_size(file.size, language),
         added: format_date(&file.added_at.to_string()),
         sha: short_hash(&file.sha256),
@@ -156,7 +168,7 @@ pub fn format_date(rfc3339: &str) -> String {
     rfc3339[..16].replace('T', " ")
 }
 
-/// "1.2 MB" in English, "1,2 Mo" elsewhere (the Go version always used octets).
+/// "1.2 MB" in English, "1,2 Mo" elsewhere.
 pub fn human_size(bytes: i64, language: &str) -> String {
     if bytes <= 0 {
         return String::new();
@@ -228,8 +240,7 @@ pub fn progress_texts(reading: Option<&ReadingState>) -> (String, String, String
     (percent, page, total)
 }
 
-/// Splits what was typed in the authors and tags fields: separated by commas, as in the Go
-/// version, so "Nom, Prénom" becomes two entries.
+/// Splits what was typed in the authors and tags fields: separated by commas, so "Nom, Prénom" becomes two entries.
 pub fn split_list(text: &str) -> Vec<String> {
     text.split(',')
         .map(|part| part.trim().to_string())

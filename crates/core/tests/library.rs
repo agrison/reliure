@@ -1,5 +1,4 @@
-//! Port of `browse_test.go`, `smart_shelf_test.go` and the list tests of `core_test.go`, now on
-//! the in-memory `Library`.
+//! Browsing, smart shelves and lists on the in-memory `Library`.
 
 mod common;
 

@@ -1,4 +1,4 @@
-//! Where Reliure keeps its files. The layout is shared with the Go version (00-architecture §4).
+//! Where Reliure keeps its files (00-architecture §4).
 
 use std::path::PathBuf;
 
@@ -41,11 +41,6 @@ pub fn covers_dir() -> Result<PathBuf> {
 /// `<config>/devices`: one inventory file per reader.
 pub fn devices_dir() -> Result<PathBuf> {
     Ok(config_dir()?.join("devices"))
-}
-
-/// `<config>/reading_stats.json`: cached KOReader reading statistics.
-pub fn reading_stats_path() -> Result<PathBuf> {
-    Ok(config_dir()?.join("reading_stats.json"))
 }
 
 /// `<config>/Library`: where copied books go unless the user picks another folder.

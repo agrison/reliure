@@ -103,6 +103,8 @@ build_mac() {
   # Before the signature, which covers the bundle's resources.
   cp LICENSE "$app/Contents/Resources/LICENSE.txt"
   cp "$LICENSES" "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+  # Names of the Finder services, by language (Info.plist, NSServices).
+  cp -R packaging/macos/*.lproj "$app/Contents/Resources/"
   # Ad hoc signature: enough to run on Apple Silicon. Without a Developer ID certificate,
   # macOS asks for a confirmation at the first launch (packaging/release-notes.md).
   codesign --force --deep --sign - "$app"

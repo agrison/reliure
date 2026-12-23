@@ -1,4 +1,4 @@
-//! PDF without a PDF library: the file is scanned as bytes, like the Go version. Metadata come
+//! PDF without a PDF library: the file is scanned as bytes. Metadata come
 //! from the `Info` dictionary, the cover is the first large JPEG image embedded in the file.
 //! A PDF is not UTF-8, so everything here works on `&[u8]`.
 
@@ -146,7 +146,7 @@ fn literal_string(data: &[u8], mut i: usize) -> Option<String> {
                             i += 1;
                             digits += 1;
                         }
-                        // Three octal digits can exceed a byte: the Go version dropped those.
+                        // Three octal digits can exceed a byte: those are dropped.
                         if let Ok(byte) = u8::try_from(value) {
                             out.push(byte);
                         }

@@ -1,4 +1,4 @@
-//! Moving a file to the system trash, with the same commands as the Go version.
+//! Moving a file to the system trash, with each system's own command.
 
 use std::path::Path;
 use std::process::Command;

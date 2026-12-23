@@ -1,4 +1,4 @@
-//! Port of `library_test.go`, `remote_path_test.go` and `metadata_write_test.go`.
+//! Importing books, paths on the reader and metadata written back into files.
 
 mod common;
 
@@ -565,7 +565,7 @@ fn metadata_is_written_into_the_epub() {
         }],
         ..Book::default()
     };
-    write_file_metadata(&book).unwrap();
+    write_file_metadata(&common::db(), &book).unwrap();
     let md = formats::metadata(Format::Epub, &path);
     assert_eq!(
         (md.title.as_str(), md.title_sort.as_str()),
@@ -606,6 +606,6 @@ fn unknown_files_and_pdfs_are_skipped_when_writing() {
         ],
         ..Book::default()
     };
-    write_file_metadata(&book).unwrap();
+    write_file_metadata(&common::db(), &book).unwrap();
     assert_eq!(std::fs::read(&pdf).unwrap(), before);
 }

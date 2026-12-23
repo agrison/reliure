@@ -1,6 +1,6 @@
 //! The content index: what was read from each book, and whether it worked.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
@@ -11,6 +11,7 @@ use rusqlite::Transaction;
 
 use super::extract::{self, Fragment};
 use crate::db::Db;
+use crate::models::BookFile;
 
 /// Longest fragment stored, in characters.
 const MAX_FRAGMENT_CHARS: usize = 4000;
@@ -57,46 +58,36 @@ pub fn index_book(db: &Db, book_id: i64) -> Result<IndexOutcome> {
 }
 
 fn extract_book(db: &Db, book_id: i64) -> Result<Extracted> {
-    let files = db.read(|conn| {
-        let mut statement = conn
-            .prepare_cached("SELECT id, path, format FROM file WHERE book_id = ?1 ORDER BY id")?;
-        let rows = statement
-            .query_map([book_id], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    PathBuf::from(row.get::<_, String>(1)?),
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    })?;
-    let Some((file_id, path, format)) = best_file(files) else {
+    let files = db.read(|conn| Ok(crate::books::load(conn, book_id)?.map(|b| b.files)))?;
+    let Some(file) = best_file(files.unwrap_or_default()) else {
         return Ok(Extracted {
             book_id,
             file_id: None,
             result: Err("no readable file".into()),
         });
     };
-    let result = extract::extract(&path, &format).map_err(|error| format!("{error:#}"));
+    let result = crate::embedded::local_path(db, &file)
+        .and_then(|path| extract::extract(&path, &file.format))
+        .map_err(|error| format!("{error:#}"));
     Ok(Extracted {
         book_id,
-        file_id: Some(file_id),
+        file_id: Some(file.id),
         result,
     })
 }
 
-/// EPUB first, then PDF, then anything that exists.
-fn best_file(files: Vec<(i64, PathBuf, String)>) -> Option<(i64, PathBuf, String)> {
-    let readable = |(_, path, _): &(i64, PathBuf, String)| path.is_file();
+/// EPUB first, then PDF, then anything that can be read (on disk, or stored in the database).
+fn best_file(files: Vec<BookFile>) -> Option<BookFile> {
+    let readable = |f: &&BookFile| f.is_embedded() || Path::new(&f.path).is_file();
     ["epub", "pdf"]
         .iter()
         .find_map(|wanted| {
             files
                 .iter()
-                .find(|f| f.2.eq_ignore_ascii_case(wanted) && readable(f))
+                .filter(readable)
+                .find(|f| f.format.eq_ignore_ascii_case(wanted))
         })
-        .or_else(|| files.iter().find(|f| readable(f)))
+        .or_else(|| files.iter().find(readable))
         .cloned()
 }
 

@@ -1,4 +1,4 @@
-//! Port of the search tests of `core_test.go`, plus hostile input.
+//! Search, plus hostile input.
 
 mod common;
 

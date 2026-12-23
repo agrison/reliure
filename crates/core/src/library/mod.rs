@@ -273,8 +273,15 @@ fn commit_analysis(
         if let Some(id) = db.read(|conn| books::find_by_title_author(conn, title, author))? {
             let (stored, copied) = place(config, source, analysis, author)?;
             let file = book_file(&stored, analysis);
-            if let Err(error) = db.write(|tx| books::add_file(tx, id, &file)) {
-                discard(&stored, copied);
+            let file_id = match db.write(|tx| books::add_file(tx, id, &file)) {
+                Ok(file_id) => file_id,
+                Err(error) => {
+                    discard(&stored, copied);
+                    return Err(error);
+                }
+            };
+            if let Err(error) = embed_new(db, config, file_id) {
+                db.write(|tx| Ok(tx.execute("DELETE FROM file WHERE id = ?1", [file_id])?))?;
                 return Err(error);
             }
             let has_cover = db.read(|conn| {
@@ -292,6 +299,12 @@ fn commit_analysis(
     book.files = vec![book_file(&stored, analysis)];
     match db.write(|tx| books::create(tx, &book)) {
         Ok(id) => {
+            let file_id =
+                db.read(|conn| Ok(books::file_at(conn, &book.files[0].path)?.map_or(0, |f| f.id)))?;
+            if let Err(error) = embed_new(db, config, file_id) {
+                db.write(|tx| books::delete(tx, id))?;
+                return Err(error);
+            }
             store_cover(db, config, id, analysis);
             Ok((Outcome::Imported, id))
         }
@@ -311,7 +324,8 @@ fn place(
     author: &str,
 ) -> Result<(PathBuf, bool)> {
     match config.mode {
-        ImportMode::Reference => Ok((source.to_path_buf(), false)),
+        // Stored in the database right after the book is written (`embed_new`).
+        ImportMode::Reference | ImportMode::Embed => Ok((source.to_path_buf(), false)),
         ImportMode::Copy => {
             let wanted = dest_path(
                 &config.library_dir,
@@ -323,6 +337,15 @@ fn place(
             Ok((place_file(source, &wanted)?, true))
         }
     }
+}
+
+/// In the "in the database" mode, stores the file just written; the user's original stays,
+/// wherever it is.
+fn embed_new(db: &Db, config: &ImportConfig, file_id: i64) -> Result<()> {
+    if config.mode != ImportMode::Embed {
+        return Ok(());
+    }
+    crate::embedded::embed(db, file_id, None)
 }
 
 /// Removes a file we created. The user's original is never deleted.

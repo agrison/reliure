@@ -1,6 +1,6 @@
 //! User preferences, stored in the database (`setting` table, one JSON value per key). The
-//! keys (camelCase) and the defaults are those of the Go version's `settings.json`, which is
-//! imported the first time. Keys this version does not know are kept when saving.
+//! keys are camelCase; an old `settings.json`, if any, is imported the first time. Keys this
+//! version does not know are kept when saving.
 
 use std::path::Path;
 
@@ -21,15 +21,17 @@ pub enum ImportMode {
     Copy,
     /// Index the files where they are.
     Reference,
+    /// Store the files inside the database (`file_data`): a library in one file.
+    Embed,
 }
 
-/// An unknown mode in the file means `copy`, as in the Go version.
+/// An unknown mode means `copy`.
 fn lenient_import_mode<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ImportMode, D::Error> {
     let text = String::deserialize(deserializer)?;
-    Ok(if text == "reference" {
-        ImportMode::Reference
-    } else {
-        ImportMode::Copy
+    Ok(match text.as_str() {
+        "reference" => ImportMode::Reference,
+        "embed" => ImportMode::Embed,
+        _ => ImportMode::Copy,
     })
 }
 
@@ -63,6 +65,8 @@ pub struct Settings {
     pub reading_stats_enabled: bool,
     /// Read the progress and annotations of the books on the reader each time it connects.
     pub koreader_sync_on_connect: bool,
+    /// Typography and page of the built-in EPUB viewer.
+    pub viewer: ViewerSettings,
     /// Keys written by another version of the program.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
@@ -93,8 +97,90 @@ impl Default for Settings {
             content_search_context: "minimal".into(),
             reading_stats_enabled: false,
             koreader_sync_on_connect: false,
+            viewer: ViewerSettings::default(),
             extra: serde_json::Map::new(),
         }
+    }
+}
+
+/// Reading settings of the EPUB viewer, stored as one object under the `viewer` key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ViewerSettings {
+    /// Font family; empty means the font of the interface theme.
+    pub font: String,
+    /// Points.
+    pub font_size: f64,
+    /// Multiple of the font size.
+    pub line_height: f64,
+    /// Space after a paragraph, multiple of the font size.
+    pub paragraph_spacing: f64,
+    /// Widest text column, in pixels: wide margins are a narrow column.
+    pub column_width: f64,
+    /// Indent the first line of paragraphs.
+    pub indent: bool,
+    /// `paged` or `scroll`.
+    pub mode: String,
+    /// Two pages side by side when the window is wide enough.
+    pub two_pages: bool,
+    /// One of [`PAGE_THEMES`]: `theme` follows the colours of the interface.
+    pub page_theme: String,
+    /// Follow the publisher's styles (alignment, indents, margins, bold and italic).
+    pub publisher_styles: bool,
+}
+
+/// Page colours of the viewer.
+pub const PAGE_THEMES: [&str; 4] = ["theme", "paper", "sepia", "night"];
+/// Bounds and steps of the viewer settings, shared by the controls and `normalize`.
+pub const VIEWER_FONT_SIZE: (f64, f64, f64) = (12., 36., 1.);
+pub const VIEWER_LINE_HEIGHT: (f64, f64, f64) = (1.1, 2.2, 0.05);
+pub const VIEWER_PARAGRAPH_SPACING: (f64, f64, f64) = (0., 2., 0.1);
+pub const VIEWER_COLUMN_WIDTH: (f64, f64, f64) = (420., 1000., 40.);
+
+impl Default for ViewerSettings {
+    fn default() -> Self {
+        ViewerSettings {
+            font: String::new(),
+            font_size: 18.,
+            line_height: 1.55,
+            paragraph_spacing: 0.7,
+            column_width: 680.,
+            indent: false,
+            mode: "paged".into(),
+            two_pages: true,
+            page_theme: "theme".into(),
+            publisher_styles: true,
+        }
+    }
+}
+
+impl ViewerSettings {
+    /// Brings every value back within its bounds.
+    pub fn normalize(mut self) -> ViewerSettings {
+        let clamp = |value: f64, (low, high, _): (f64, f64, f64), default: f64| {
+            if value.is_finite() {
+                // Two decimals: no float noise in the stored values.
+                ((value * 100.).round() / 100.).clamp(low, high)
+            } else {
+                default
+            }
+        };
+        let default = ViewerSettings::default();
+        self.font_size = clamp(self.font_size, VIEWER_FONT_SIZE, default.font_size);
+        self.line_height = clamp(self.line_height, VIEWER_LINE_HEIGHT, default.line_height);
+        self.paragraph_spacing = clamp(
+            self.paragraph_spacing,
+            VIEWER_PARAGRAPH_SPACING,
+            default.paragraph_spacing,
+        );
+        self.column_width = clamp(self.column_width, VIEWER_COLUMN_WIDTH, default.column_width);
+        if !["paged", "scroll"].contains(&self.mode.as_str()) {
+            self.mode = default.mode;
+        }
+        if !PAGE_THEMES.contains(&self.page_theme.as_str()) {
+            self.page_theme = default.page_theme;
+        }
+        self
     }
 }
 
@@ -127,6 +213,7 @@ impl Settings {
         if !LANGUAGES.contains(&self.language.as_str()) {
             self.language = "fr".into();
         }
+        self.viewer = self.viewer.normalize();
         self
     }
 
@@ -306,6 +393,33 @@ mod tests {
             })
             .unwrap();
         assert_eq!(value, "{not json");
+    }
+
+    #[test]
+    fn viewer_settings_are_one_object_bounded_and_completed() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(load(&db).viewer, ViewerSettings::default());
+        put(
+            &db,
+            "viewer",
+            r#"{"fontSize":99,"lineHeight":0.2,"mode":"spiral","pageTheme":"sepia","font":"Georgia"}"#,
+        );
+        let viewer = load(&db).viewer;
+        assert_eq!((viewer.font_size, viewer.line_height), (36., 1.1));
+        assert_eq!(viewer.mode, "paged");
+        assert_eq!(
+            (viewer.page_theme.as_str(), viewer.font.as_str()),
+            ("sepia", "Georgia")
+        );
+        // Missing fields take their default.
+        assert_eq!(viewer.column_width, 680.);
+        // Float noise is rounded away.
+        put(&db, "viewer", r#"{"lineHeight":1.5499999523162842}"#);
+        assert_eq!(load(&db).viewer.line_height, 1.55);
+        let mut settings = load(&db);
+        settings.viewer.indent = true;
+        settings.save(&db).unwrap();
+        assert!(load(&db).viewer.indent);
     }
 
     #[test]

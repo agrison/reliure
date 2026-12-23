@@ -7,7 +7,7 @@ use reliure_core::calibre::{DeviceEvent, Server, ServerConfig};
 use reliure_core::device::{BookStates, Store};
 use reliure_core::device_sync::{self, SendProgress, SendResult};
 
-use crate::app_state::{self, AppEvent};
+use crate::app_state::{self, AppData, AppEvent};
 use crate::i18n::{plural, tr, tr_args};
 
 #[derive(Default)]
@@ -221,10 +221,12 @@ pub fn send(cx: &mut App, ids: Vec<i64>) -> bool {
     let events = app_state::events(cx);
     let template = app_state::settings(cx).remote_path_template.clone();
     let library = app_state::library(cx);
+    let db = cx.global::<AppData>().db.clone();
     let work = cx.background_executor().spawn(async move {
         let result = reliure_core::paths::devices_dir().map(|path| {
             device_sync::send_books(
                 &session,
+                &db,
                 &Store::new(path),
                 &library,
                 &template,

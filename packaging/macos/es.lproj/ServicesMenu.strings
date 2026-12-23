@@ -1,0 +1,3 @@
+/* Names of the Finder services (Info.plist, NSServices), from crates/app/locales/app.yml. */
+"Add to Reliure" = "Añadir a Reliure";
+"Read in Reliure" = "Leer en Reliure";

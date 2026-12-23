@@ -241,7 +241,7 @@ fn collapse_spaces(text: &str) -> String {
 // ----- PDF -----
 
 /// The text strings of the file, cut into fragments of about 2 500 characters. Poor on many
-/// PDF files (text is often compressed): the Go version is no better.
+/// PDF files (text is often compressed): best effort.
 pub fn pdf(path: &Path) -> Result<Vec<Fragment>> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let mut fragments = Vec::new();

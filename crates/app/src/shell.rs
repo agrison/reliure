@@ -42,14 +42,14 @@ mod import;
 mod reader_ui;
 mod views;
 
-/// Width of the sidebar, as in the Svelte version.
+/// Width of the sidebar.
 const SIDEBAR_WIDTH: f32 = 244.;
 const SIDEBAR_ROW_HEIGHT: f32 = 30.;
 /// Wait for the end of a burst of typing before searching.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 /// Events that follow each other closer than this become one reload.
 const RELOAD_WINDOW: Duration = Duration::from_millis(500);
-/// Most results of a search, as in the Go version.
+/// Most results of a search.
 const SEARCH_LIMIT: usize = 200;
 /// Decoded covers kept in memory: more than any screen shows, so none flickers.
 const COVER_CACHE_SIZE: usize = 300;
@@ -255,6 +255,24 @@ impl Shell {
                             | AppEvent::ReaderProgress { .. }) => {
                                 crate::reader::on_event(cx, event)
                             }
+                            AppEvent::ImportFiles(files) => {
+                                cx.activate(true);
+                                this.start_import(files, cx);
+                            }
+                            AppEvent::ReadFile(file) => {
+                                let opened = if crate::desktop::is_epub(&file) {
+                                    crate::viewer::open_file(&file, cx)
+                                } else {
+                                    Err(anyhow::anyhow!(crate::i18n::tr_args(
+                                        "system.notEpub",
+                                        &[("file", &file.to_string_lossy())]
+                                    )))
+                                };
+                                if let Err(error) = opened {
+                                    app_state::notify(cx, format!("{error:#}"), true);
+                                }
+                            }
+                            AppEvent::Activate => cx.activate(true),
                             event => this.import_event(event, cx),
                         }
                     }
@@ -595,6 +613,27 @@ impl Shell {
             self.selection.insert(id);
         }
         cx.notify();
+    }
+
+    /// A click on a card or a row opens the book's panel; a double click opens an EPUB in
+    /// the reader as well.
+    fn click_book(
+        &mut self,
+        id: i64,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.click_count() < 2 {
+            self.open_book(id, window, cx);
+            return;
+        }
+        let readable = crate::app_state::library(cx)
+            .book(id)
+            .is_some_and(|book| crate::viewer::epub_file(book).is_some());
+        if readable {
+            crate::viewer::open(id, cx);
+        }
     }
 
     fn open_book(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1098,6 +1137,9 @@ impl Render for Shell {
             .children(self.batch_bar(cx))
             .child(page);
         v_flex()
+            .id("shell")
+            .role(Role::Main)
+            .aria_label("Reliure")
             .size_full()
             .key_context("Shell")
             .group("shell")

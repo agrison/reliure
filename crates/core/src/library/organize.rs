@@ -34,7 +34,7 @@ pub fn hash_file(path: &Path) -> Result<(String, i64)> {
 
 /// An arbitrary author or title as one safe path component: reserved and control characters
 /// become `_`, spaces and dots around it are removed (Windows dislikes them), and it is cut to
-/// 150 characters. Reserved Windows names (`CON`, `NUL`…) are not handled, as in the Go version.
+/// 150 characters. Reserved Windows names (`CON`, `NUL`…) are not handled.
 pub fn sanitize(name: &str) -> String {
     let replaced: String = name
         .chars()

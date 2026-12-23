@@ -78,7 +78,7 @@ fn reads_legacy_json_and_does_not_overwrite_unreadable_or_newer_inventories() {
     }
 }
 
-fn fixture(dir: &Path) -> (Library, Vec<i64>) {
+fn fixture(dir: &Path) -> (reliure_core::db::Db, Library, Vec<i64>) {
     let db = common::db();
     let mut ids = Vec::new();
     for number in 1..=3 {
@@ -106,7 +106,8 @@ fn fixture(dir: &Path) -> (Library, Vec<i64>) {
         };
         ids.push(common::add(&db, &book));
     }
-    (common::load_library(&db), ids)
+    let library = common::load_library(&db);
+    (db, library, ids)
 }
 
 fn connection() -> (TcpStream, TcpStream) {
@@ -150,7 +151,7 @@ fn handset(peer: &mut TcpStream) -> BufReader<TcpStream> {
 #[test]
 fn sends_two_of_three_books_and_uploads_exactly_the_committed_inventory() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = fixture(dir.path());
+    let (db, library, ids) = fixture(dir.path());
     let store = Store::new(dir.path().join("devices"));
     let (stream, mut peer) = connection();
     let listener = thread::spawn(move || {
@@ -189,6 +190,7 @@ fn sends_two_of_three_books_and_uploads_exactly_the_committed_inventory() {
     let mut progress = Vec::new();
     let result = device_sync::send_books(
         &session,
+        &db,
         &store,
         &library,
         "Romans/{title}",
@@ -222,7 +224,7 @@ fn sends_two_of_three_books_and_uploads_exactly_the_committed_inventory() {
 #[test]
 fn disconnecting_during_second_book_still_saves_the_first() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = fixture(dir.path());
+    let (db, library, ids) = fixture(dir.path());
     let store = Store::new(dir.path().join("devices"));
     let (stream, mut peer) = connection();
     let listener = thread::spawn(move || {
@@ -235,9 +237,17 @@ fn disconnecting_during_second_book_still_saves_the_first() {
     });
     let session = Session::handshake(stream, "Reliure", "test", Duration::from_secs(3)).unwrap();
     let mut attempts = Vec::new();
-    let result = device_sync::send_books(&session, &store, &library, "{title}", &ids, |progress| {
-        attempts.push(progress.done);
-    });
+    let result = device_sync::send_books(
+        &session,
+        &db,
+        &store,
+        &library,
+        "{title}",
+        &ids,
+        |progress| {
+            attempts.push(progress.done);
+        },
+    );
     listener.join().unwrap();
     assert_eq!(
         (result.sent, result.failed, result.inventory_sent),

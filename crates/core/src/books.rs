@@ -173,23 +173,80 @@ pub fn load(conn: &Connection, id: i64) -> Result<Option<Book>> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     book.files = conn
-        .prepare_cached(
-            "SELECT id, book_id, path, format, size, sha256, added_at
-             FROM file WHERE book_id = ?1 ORDER BY id",
-        )?
-        .query_map([id], |row| {
-            Ok(BookFile {
-                id: row.get(0)?,
-                book_id: row.get(1)?,
-                path: row.get(2)?,
-                format: row.get(3)?,
-                size: row.get(4)?,
-                sha256: row.get(5)?,
-                added_at: parse_timestamp(&row.get::<_, String>(6)?),
-            })
-        })?
+        .prepare_cached(&format!(
+            "SELECT {FILE_COLUMNS} FROM file WHERE book_id = ?1 ORDER BY id"
+        ))?
+        .query_map([id], file_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Some(book))
+}
+
+const FILE_COLUMNS: &str = "id, book_id, path, format, size, sha256, added_at";
+
+fn file_row(row: &rusqlite::Row) -> rusqlite::Result<BookFile> {
+    Ok(BookFile {
+        id: row.get(0)?,
+        book_id: row.get(1)?,
+        path: row.get(2)?,
+        format: row.get(3)?,
+        size: row.get(4)?,
+        sha256: row.get(5)?,
+        added_at: parse_timestamp(&row.get::<_, String>(6)?),
+    })
+}
+
+/// One file, by its id.
+pub fn file(conn: &Connection, file_id: i64) -> Result<Option<BookFile>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {FILE_COLUMNS} FROM file WHERE id = ?1"),
+            [file_id],
+            file_row,
+        )
+        .optional()?)
+}
+
+/// The file with this stored path, if any.
+pub fn file_at(conn: &Connection, path: &str) -> Result<Option<BookFile>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {FILE_COLUMNS} FROM file WHERE path = ?1"),
+            [path],
+            file_row,
+        )
+        .optional()?)
+}
+
+/// A file of the library with these bytes (the oldest one), if any.
+pub fn file_by_sha(conn: &Connection, sha: &str) -> Result<Option<BookFile>> {
+    if sha.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            &format!("SELECT {FILE_COLUMNS} FROM file WHERE sha256 = ?1 ORDER BY id LIMIT 1"),
+            [sha],
+            file_row,
+        )
+        .optional()?)
+}
+
+/// Changes where a file is and what it holds (another place, or its bytes rewritten).
+pub fn update_file(
+    conn: &Connection,
+    file_id: i64,
+    path: &str,
+    size: i64,
+    sha: &str,
+) -> Result<()> {
+    if conn.execute(
+        "UPDATE file SET path = ?1, size = ?2, sha256 = ?3 WHERE id = ?4",
+        params![path, size, sha, file_id],
+    )? == 0
+    {
+        bail!("file {file_id} not found");
+    }
+    Ok(())
 }
 
 /// Attaches a file to an existing book (a second format). Returns the file id.
