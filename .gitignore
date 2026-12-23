@@ -6,11 +6,3 @@ dist/
 .DS_Store
 **/*.rs.bk
 *.pdb
-
-# Go version kept for reference in go_old/
-go_old/frontend/dist/*
-!go_old/frontend/dist/.gitkeep
-go_old/frontend/node_modules
-go_old/build/linux/appimage/build
-go_old/build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
-go_old/.task
